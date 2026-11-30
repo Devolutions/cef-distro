@@ -21,6 +21,7 @@ jobs:
           pwsh -File scripts/stages.ps1 -Check
           pwsh -File tests/test_publish.ps1
           pwsh -File tests/test_targets.ps1
+          pwsh -File tests/test_runners.ps1
           pwsh -File tests/test_upstream.ps1
           python3 tests/test_sbom.py
       - name: Hosted runner capacity

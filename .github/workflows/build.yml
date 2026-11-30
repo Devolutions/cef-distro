@@ -6,6 +6,13 @@ on:
         description: JSON list of targets to build
         type: string
         default: '["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "macos-x64", "macos-arm64"]'
+      runners:
+        description: >-
+          Runners to build on: github_free (GitHub free tier hosted runners) or the
+          warpbuild runner group's 8, 16 or 32 vCPU runners (macOS always on 12 vCPU)
+        type: choice
+        options: [github_free, warpbuild_8x, warpbuild_16x, warpbuild_32x]
+        default: github_free
       skip-macos:
         description: Drop macOS targets from the list (macOS builds are deferred, not removed)
         type: boolean
@@ -15,9 +22,11 @@ on:
         type: boolean
         default: true
       stage-minutes:
-        description: Minutes each stage builds before saving the tree (lower only to test resumption)
+        description: >-
+          Minutes each stage builds before saving the tree; empty for 280 on github_free
+          and 600 on warpbuild (lower only to test resumption)
         type: string
-        default: "280"
+        default: ""
       resume-run:
         description: Earlier run ID whose newest saved trees seed stage 1 (targets without one sync from scratch)
         type: string
@@ -39,6 +48,9 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
+      runners: ${{ steps.targets.outputs.runners }}
+      stage-minutes: ${{ steps.targets.outputs.stage-minutes }}
+      timeout-minutes: ${{ steps.targets.outputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - id: targets
@@ -46,9 +58,16 @@ jobs:
         env:
           TARGETS: ${{ inputs.targets }}
           SKIP_MACOS: ${{ inputs.skip-macos }}
+          RUNNERS: ${{ inputs.runners || 'github_free' }}
+          STAGE_MINUTES: ${{ inputs.stage-minutes }}
         run: |
           $targets = ./scripts/targets.ps1 -Targets $env:TARGETS -SkipMacOS:($env:SKIP_MACOS -eq 'true')
+          $plan = ./scripts/runners.ps1 -Runners $env:RUNNERS -Targets $targets -StageMinutes $env:STAGE_MINUTES | ConvertFrom-Json
           "targets=$targets" >> $env:GITHUB_OUTPUT
+          "runners=$($plan.runners | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+          "stage-minutes=$($plan.stage_minutes)" >> $env:GITHUB_OUTPUT
+          "timeout-minutes=$($plan.timeout_minutes)" >> $env:GITHUB_OUTPUT
+          "Runners: $env:RUNNERS; stages build $($plan.stage_minutes) minutes" >> $env:GITHUB_STEP_SUMMARY
 
   build:
     needs: plan
@@ -60,7 +79,10 @@ jobs:
     uses: ./.github/workflows/build-target.yml
     with:
       target: ${{ matrix.target }}
-      stage-minutes: ${{ inputs.stage-minutes }}
+      runner: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target] }}
+      runners: ${{ inputs.runners || 'github_free' }}
+      stage-minutes: ${{ needs.plan.outputs.stage-minutes }}
+      timeout-minutes: ${{ needs.plan.outputs.timeout-minutes }}
       resume-run: ${{ inputs.resume-run }}
       incremental: ${{ inputs.incremental }}
 
