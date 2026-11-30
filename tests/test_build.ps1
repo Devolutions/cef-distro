@@ -3,8 +3,10 @@ $repo = Split-Path $PSScriptRoot -Parent
 $buildScript = Join-Path $repo 'scripts' 'build.ps1'
 . (Join-Path $repo 'scripts' 'build-env.ps1')
 $previousJobs = $env:CEF_NINJA_JOBS
+$previousLimit = $env:CEF_NINJA_MEMORY_LIMIT
 try {
     $env:CEF_NINJA_JOBS = $null
+    $env:CEF_NINJA_MEMORY_LIMIT = $null
     foreach ($case in @(
         @{ Memory = 7GB; Cpus = 3; Expected = 3 },   # standard macOS arm64 runner
         @{ Memory = 16GB; Cpus = 4; Expected = 6 },  # standard Linux and Windows runners
@@ -16,6 +18,11 @@ try {
             throw "Ninja jobs for $($case.Memory / 1GB) GiB and $($case.Cpus) CPUs: expected $($case.Expected), got $actual"
         }
     }
+    # Paid runners run ninja's default of CPUs + 2.
+    $env:CEF_NINJA_MEMORY_LIMIT = 'false'
+    if ((Get-CefNinjaJobs 14GB 6) -ne 8) { throw 'CEF_NINJA_MEMORY_LIMIT=false still limited jobs by memory' }
+    $env:CEF_NINJA_MEMORY_LIMIT = 'true'
+    if ((Get-CefNinjaJobs 7GB 3) -ne 3) { throw 'CEF_NINJA_MEMORY_LIMIT=true did not limit jobs by memory' }
     $env:CEF_NINJA_JOBS = '9'
     if ((Get-CefNinjaJobs 7GB 3) -ne 9) { throw 'CEF_NINJA_JOBS override was ignored' }
     foreach ($invalid in @('0', '-1', 'many')) {
@@ -29,6 +36,7 @@ try {
     }
 } finally {
     $env:CEF_NINJA_JOBS = $previousJobs
+    $env:CEF_NINJA_MEMORY_LIMIT = $previousLimit
 }
 $memoryReport = Get-CefMemoryReport
 if ($memoryReport -like 'memory report unavailable*') { throw "Memory report failed: $memoryReport" }

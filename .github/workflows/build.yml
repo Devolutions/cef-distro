@@ -8,11 +8,12 @@ on:
         default: '["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "macos-x64", "macos-arm64"]'
       runners:
         description: >-
-          Runners to build on: github_free (GitHub free tier hosted runners) or the
-          warpbuild runner group's 8, 16 or 32 vCPU runners for Linux and Windows
-          (macOS always builds on the hosted macos-26)
+          Runners to build on: github_free (GitHub free tier hosted runners),
+          github_large (the org's larger GitHub-hosted runners), or the warpbuild
+          runner group's 8, 16 or 32 vCPU runners for Linux and Windows (macOS on
+          the hosted macos-26)
         type: choice
-        options: [github_free, warpbuild_8x, warpbuild_16x, warpbuild_32x]
+        options: [github_free, github_large, warpbuild_8x, warpbuild_16x, warpbuild_32x]
         default: github_free
       skip-macos:
         description: Drop macOS targets from the list (macOS builds are deferred, not removed)
@@ -82,6 +83,7 @@ jobs:
       runner: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].runner }}
       stage-minutes: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].stage_minutes }}
       timeout-minutes: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].timeout_minutes }}
+      ninja-memory-limit: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].ninja_memory_limit }}
       resume-run: ${{ inputs.resume-run }}
       incremental: ${{ inputs.incremental }}
 

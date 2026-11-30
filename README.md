@@ -57,6 +57,9 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
 - `runners`: where to build (`scripts/runners.ps1`).
   - `github_free` (default): the GitHub free tier's hosted runners
     (`ubuntu-24.04`, `windows-2025`, `macos-26`).
+  - `github_large`: the Devolutions org's larger GitHub-hosted runners that
+    RDM uses (`ubuntu-latest-16-cores`, `windows-latest-16-cores`,
+    `macos-26-xlarge`), billed per minute and still held to six-hour jobs.
   - `warpbuild_8x`, `warpbuild_16x`, `warpbuild_32x`: Linux and Windows
     build on the 8, 16 or 32 vCPU x64 runners of the Devolutions `warpbuild`
     runner group, with the labels RDM uses (`warp-ubuntu-latest-x64-<n>x`,
@@ -66,7 +69,7 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
     path and resume only at that path, so a seed saved on other runners whose
     tree path differs falls back to a fresh sync.
 - `stage-minutes`: build time per stage; empty (the default) for 280 on
-  hosted runners and 600 on WarpBuild, whose jobs are not held to six hours,
+  GitHub-hosted runners and 600 on WarpBuild, whose jobs are not held to six hours,
   so most targets finish in one stage (lower only to test resumption). A
   WarpBuild stage job times out 90 minutes after its build time, a hosted
   one at 355 minutes. Hosted macOS stages build at most 150 minutes,
@@ -93,9 +96,10 @@ into `build-target.yml` (regenerate with `pwsh scripts/stages.ps1`):
 2. **Every stage** runs ninja (`cefclient` on macOS, `cefclient`, `bootstrap`
    and `bootstrapc` on Windows, `cefsimple` and `chrome_sandbox` on Linux, where
    the sysroot build has no GTK for `cefclient`) until its deadline, then stops it
-   gracefully so its log stays consistent. Ninja runs at most one job per 2 GiB
-   of memory, and never more than its default of CPUs + 2: 3 jobs on the
-   7 GB macOS runners, 6 on Linux and Windows (set `CEF_NINJA_JOBS` to override).
+   gracefully so its log stays consistent. Ninja runs its default of CPUs + 2
+   jobs. On the free hosted runners it also runs at most one job per 2 GiB of
+   memory, for the 7 GB macOS runner: 3 jobs there, 6 on Linux and Windows
+   (set `CEF_NINJA_JOBS` to override).
    Memory and swap use are logged every 10 minutes while ninja runs.
 3. **Unfinished** stages save the whole tree as split tar+zstd artifacts that
    preserve nanosecond mtimes (`scripts/tree.ps1`; on Windows it streams with

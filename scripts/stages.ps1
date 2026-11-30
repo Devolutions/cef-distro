@@ -22,6 +22,10 @@ $lines.AddRange([string[]]@(
     '      timeout-minutes:',
     '        type: string',
     '        required: true',
+    '      ninja-memory-limit:',
+    '        description: Whether memory also limits the ninja job count (free hosted runners)',
+    '        type: string',
+    '        default: "true"',
     '      resume-run:',
     '        type: string',
     '        default: ""',
@@ -63,7 +67,8 @@ foreach ($stage in 1..16) {
         "          stage: `"$stage`"",
         '          budget-minutes: ${{ inputs.stage-minutes }}',
         '          resume-run: ${{ inputs.resume-run }}',
-        '          incremental: ${{ inputs.incremental }}'
+        '          incremental: ${{ inputs.incremental }}',
+        '          ninja-memory-limit: ${{ inputs.ninja-memory-limit }}'
     ))
 }
 $needs = (1..16 | ForEach-Object { "s$_" }) -join ', '

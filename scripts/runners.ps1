@@ -2,13 +2,17 @@
 # and stage timing.
 #
 # github_free is the GitHub free tier's hosted runners: six-hour jobs, so
-# stages build 280 minutes by default. warpbuild_<n>x are the <n>-vCPU x64
+# stages build 280 minutes by default, and ninja jobs are limited by memory
+# for the 7 GB macOS runner. github_large is the Devolutions org's larger
+# GitHub-hosted runners RDM uses (ubuntu-latest-16-cores, windows-latest-16-cores,
+# macos-26-xlarge), still six-hour jobs, with ninja's default job count.
+# warpbuild_<n>x are the <n>-vCPU x64
 # runners of the Devolutions warpbuild runner group, with the labels RDM uses
 # (warp-ubuntu-latest-x64-<n>x, warp-windows-latest-x64-<n>x); the arm64 targets
 # cross-compile there too. Their jobs are not held to six hours, so a stage
 # builds 600 minutes by default and most targets finish in one. Like RDM, which
-# builds macOS on GitHub-hosted runners only, every option builds macOS on the
-# hosted macos-26 runner.
+# builds macOS on GitHub-hosted runners only, the warpbuild options build macOS
+# on the hosted macos-26 runner.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Runners,
@@ -18,7 +22,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-if ($Runners -cnotmatch '^(github_free|warpbuild_(8|16|32)x)$') { throw "Unsupported runners: $Runners" }
+if ($Runners -cnotmatch '^(github_free|github_large|warpbuild_(8|16|32)x)$') { throw "Unsupported runners: $Runners" }
 $size = $Matches[2]
 if ($StageMinutes -ne '' -and $StageMinutes -notmatch '^[1-9][0-9]{0,3}$') { throw "Invalid stage minutes: $StageMinutes" }
 
@@ -35,13 +39,19 @@ foreach ($target in @(ConvertFrom-Json -InputObject $Targets)) {
         # build and saves its seed.
         $timeout = [int]$minutes + 90
     } else {
-        $runner = @{ linux = 'ubuntu-24.04'; windows = 'windows-2025'; macos = 'macos-26' }[$os]
+        $runner = if ($Runners -ceq 'github_large') {
+            @{ linux = 'ubuntu-latest-16-cores'; windows = 'windows-latest-16-cores'; macos = 'macos-26-xlarge' }[$os]
+        } else {
+            @{ linux = 'ubuntu-24.04'; windows = 'windows-2025'; macos = 'macos-26' }[$os]
+        }
         $minutes = if ($StageMinutes) { $StageMinutes } else { '280' }
         # Hosted jobs cannot run past six hours.
         $timeout = 355
     }
     $plan[$target] = [ordered]@{
         runner = ConvertTo-Json -InputObject $runner -Compress
+        # Only the free hosted runners are short of memory for ninja's default.
+        ninja_memory_limit = if ($runner -in 'ubuntu-24.04', 'windows-2025', 'macos-26') { 'true' } else { 'false' }
         stage_minutes = $minutes
         timeout_minutes = "$timeout"
     }

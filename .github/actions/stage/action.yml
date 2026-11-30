@@ -27,6 +27,12 @@ inputs:
       next build's seed
     required: false
     default: "true"
+  ninja-memory-limit:
+    description: >-
+      Whether memory also limits the ninja job count, for the free hosted
+      runners; false runs ninja's default of CPUs + 2
+    required: false
+    default: "true"
 outputs:
   complete:
     description: Whether every build target finished in this stage or an earlier one
@@ -251,6 +257,7 @@ runs:
       shell: pwsh
       env:
         TARGET: ${{ inputs.target }}
+        CEF_NINJA_MEMORY_LIMIT: ${{ inputs.ninja-memory-limit }}
       run: ./scripts/build.ps1 -Directory $env:CEF_TREE -Target $env:TARGET -Deadline $env:CEF_DEADLINE
 
     - name: Create minimal distribution, SBOM and verify patched exports
