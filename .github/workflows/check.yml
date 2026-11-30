@@ -1,0 +1,158 @@
+name: Patch checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  patches:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check patch applicability against pinned sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pwsh -File scripts/check-patches.ps1
+          pwsh -File tests/test_rebase.ps1
+      - name: Check orchestration
+        run: |
+          pwsh -File scripts/stages.ps1 -Check
+          pwsh -File tests/test_publish.ps1
+          pwsh -File tests/test_targets.ps1
+          pwsh -File tests/test_upstream.ps1
+          python3 tests/test_sbom.py
+      - name: Hosted runner capacity
+        run: |
+          df -h .
+          free -h
+  distrib-smoke:
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check distribution invocation
+        shell: pwsh
+        run: ./tests/test_distrib.ps1
+      - name: Check candidate preparation
+        shell: pwsh
+        run: ./tests/test_release.ps1
+      - name: Check source synchronization
+        shell: pwsh
+        run: ./tests/test_sync.ps1
+      - name: Check in-place tree update
+        shell: pwsh
+        run: ./tests/test_update.ps1
+      - name: Check checkout revert and mtime restore
+        shell: pwsh
+        run: ./tests/test_checkouts.ps1
+      - name: Check Ninja interruption
+        shell: pwsh
+        run: ./tests/test_build.ps1
+      - name: Check staged tree round trip
+        shell: pwsh
+        run: ./tests/test_tree.ps1
+      - name: Check Windows tree serialization
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/test_windows_tree.ps1
+  exporter-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: tauri-apps/cef-rs
+          ref: 9aa78c450489eddb828eb982eaee6c104a89d348
+          path: cef-rs
+      - name: Exercise pinned exporter with a synthetic CEF archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/cef-export-smoke"
+          name='cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal'
+          root="$work/$name"
+          mkdir -p "$root"/{Release,Resources,cmake,include,libcef_dll}
+          printf 'library' > "$root/Release/libcef.so"
+          printf 'sandbox' > "$root/Release/chrome-sandbox"
+          printf 'resource' > "$root/Resources/test.pak"
+          touch "$root/CMakeLists.txt" "$root/CREDITS.html"
+          tar -C "$work" -cjf "$work/$name.tar.bz2" "$name"
+          cargo run --manifest-path cef-rs/Cargo.toml -p export-cef-dir -- \
+            --archive "$work/$name.tar.bz2" --target x86_64-unknown-linux-gnu "$work/output"
+          test "$(cat "$work/output/libcef.so")" = library
+          test "$(cat "$work/output/chrome-sandbox")" = sandbox
+          test "$(cat "$work/output/test.pak")" = resource
+          ARCHIVE_JSON="$work/output/archive.json" ARCHIVE_NAME="$name.tar.bz2" pwsh -NoProfile -Command \
+            '$p = Get-Content -Raw -LiteralPath $env:ARCHIVE_JSON | ConvertFrom-Json; if ($p.type -cne "minimal" -or $p.name -cne $env:ARCHIVE_NAME -or $p.sha1.Length -ne 40) { throw "Invalid exporter archive metadata" }'
+      - name: Exercise macOS framework symlink export
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in x64 arm64; do
+            case "$arch" in
+              x64) target=x86_64-apple-darwin; cpu=0x01000007; expected=x86_64 ;;
+              arm64) target=aarch64-apple-darwin; cpu=0x0100000c; expected=arm64 ;;
+            esac
+            work="$RUNNER_TEMP/cef-export-macos-$arch"
+            name="cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_macos${arch}_minimal"
+            root="$work/$name"
+            framework="$root/Release/Chromium Embedded Framework.framework"
+            mkdir -p "$framework/Versions/A/Resources" "$root"/{cmake,include,libcef_dll}
+            MACHO_PATH="$framework/Versions/A/Chromium Embedded Framework" MACHO_CPU="$cpu" pwsh -NoProfile -Command \
+              '$words = [uint32[]]@([Convert]::ToUInt32("feedfacf", 16), [Convert]::ToUInt32($env:MACHO_CPU, 16), 0, 6, 0, 0, 0, 0); $bytes = [byte[]]::new(32); [Buffer]::BlockCopy($words, 0, $bytes, 0, 32); [IO.File]::WriteAllBytes($env:MACHO_PATH, $bytes)'
+            ln -s A "$framework/Versions/Current"
+            ln -s 'Versions/Current/Chromium Embedded Framework' "$framework/Chromium Embedded Framework"
+            ln -s Versions/Current/Resources "$framework/Resources"
+            touch "$root/CMakeLists.txt" "$root/CREDITS.html" "$root/include/cef_app.h"
+            tar -C "$work" -cjf "$work/$name.tar.bz2" "$name"
+            cargo run --quiet --manifest-path cef-rs/Cargo.toml -p export-cef-dir -- \
+              --archive "$work/$name.tar.bz2" --target "$target" "$work/output"
+            exported="$work/output/Chromium Embedded Framework.framework"
+            test -L "$exported/Versions/Current"
+            test -L "$exported/Chromium Embedded Framework"
+            file -Lb "$exported/Chromium Embedded Framework" | grep -iE "Mach-O 64-bit.*$expected"
+          done
+      - name: Package a synthetic candidate for release
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/cef-package-smoke"
+          name='cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal'
+          root="$work/src/$name"
+          mkdir -p "$root"/{Release,Resources,cmake,include,libcef_dll} "$work/verified"
+          cp /bin/true "$root/Release/libcef.so"
+          printf 'sandbox' > "$root/Release/chrome-sandbox"
+          printf 'icu' > "$root/Resources/icudtl.dat"
+          touch "$root/CMakeLists.txt" "$root/CREDITS.html" "$root/include/cef_app.h"
+          tar -C "$work/src" -cjf "$work/verified/$name.tar.bz2" "$name"
+          jq -n --arg archive "$name.tar.bz2" '{platform: "linux", architecture: "x64", archive: $archive}' \
+            > "$work/verified/manifest-linux-x64.json"
+          jq -n '{spdxVersion: "SPDX-2.3", documentDescribes: ["SPDXRef-Package-a"],
+            packages: [{SPDXID: "SPDXRef-Package-a"}, {SPDXID: "SPDXRef-Package-b"}]}' \
+            > "$work/verified/sbom-linux-x64.spdx.json"
+          bash scripts/package.sh "$work/verified" '["linux-x64"]' cef-rs "$work/release" 1700000000
+          package="cef-$(jq -r '.cef_version | split("+")[0]' pins.json)-linux-x64"
+          (cd "$work/release" && sha256sum --check SHA256SUMS)
+          tar -tzf "$work/release/$package.tar.gz" > "$work/list"
+          for entry in libcef.so chrome-sandbox icudtl.dat archive.json include/cef_app.h CMakeLists.txt; do
+            grep -qx "$package/$entry" "$work/list"
+          done
+          jq -e --arg name "$package.tar.gz" '.package.name == $name and (.package.sha256 | length) == 64' \
+            "$work/release/manifest-linux-x64.json"
+          # The published SBOM names the package and its checksum.
+          sha256=$(sha256sum "$work/release/$package.tar.gz" | cut -d' ' -f1)
+          jq -e --arg file "$package.tar.gz" --arg sha256 "$sha256" '.packages[0].packageFileName == $file and
+            .packages[0].checksums == [{algorithm: "SHA256", checksumValue: $sha256}] and (.packages[1] | has("checksums") | not)' \
+            "$work/release/$package.spdx.json"
+          jq -e --arg sbom "$package.spdx.json" '.package.sbom == $sbom' "$work/release/manifest-linux-x64.json"
+          # Packing the same candidate again gives the same bytes.
+          bash scripts/package.sh "$work/verified" '["linux-x64"]' cef-rs "$work/again" 1700000000
+          cmp "$work/release/$package.tar.gz" "$work/again/$package.tar.gz"
+          cmp "$work/release/$package.spdx.json" "$work/again/$package.spdx.json"
