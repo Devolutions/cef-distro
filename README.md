@@ -57,22 +57,21 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
 - `runners`: where to build (`scripts/runners.ps1`).
   - `github_free` (default): the GitHub free tier's hosted runners
     (`ubuntu-24.04`, `windows-2025`, `macos-26`).
-  - `warpbuild_8x`, `warpbuild_16x`, `warpbuild_32x`: the 8, 16 or 32 vCPU
-    x64 runners of the Devolutions `warpbuild` runner group
-    (`warp-ubuntu-2404-x64-<n>x`, `warp-windows-2025-x64-<n>x`), on the same
-    images as the hosted ones; the arm64 targets cross-compile there too.
-    WarpBuild macOS runners come only in 6 and 12 vCPU sizes, and the 6 vCPU
-    one has too little disk for a Chromium tree, so macOS always builds on
-    `warp-macos-26-arm64-12x`. Saved trees record their absolute path and
-    resume only at that path, so a seed saved on other runners whose tree path
-    differs falls back to a fresh sync.
+  - `warpbuild_8x`, `warpbuild_16x`, `warpbuild_32x`: Linux and Windows
+    build on the 8, 16 or 32 vCPU x64 runners of the Devolutions `warpbuild`
+    runner group, with the labels RDM uses (`warp-ubuntu-latest-x64-<n>x`,
+    `warp-windows-latest-x64-<n>x`); the arm64 targets cross-compile there
+    too. Like RDM, which builds macOS on GitHub-hosted runners only, macOS
+    still builds on the hosted `macos-26`. Saved trees record their absolute
+    path and resume only at that path, so a seed saved on other runners whose
+    tree path differs falls back to a fresh sync.
 - `stage-minutes`: build time per stage; empty (the default) for 280 on
-  `github_free` and 600 on `warpbuild`, whose jobs are not held to six hours,
-  so most targets finish in one stage (lower only to test resumption). Each
-  stage job times out 90 minutes after its build time on `warpbuild`, and at
-  355 minutes on `github_free`. Hosted macOS stages build at most 150
-  minutes, because hosted macOS runners start failing file I/O and crashing
-  from about three hours into a job (as early as 2h58m), well inside the
+  hosted runners and 600 on WarpBuild, whose jobs are not held to six hours,
+  so most targets finish in one stage (lower only to test resumption). A
+  WarpBuild stage job times out 90 minutes after its build time, a hosted
+  one at 355 minutes. Hosted macOS stages build at most 150 minutes,
+  because hosted macOS runners start failing file I/O and crashing from
+  about three hours into a job (as early as 2h58m), well inside the
   six-hour job limit; such a stage ends by about 2h45m.
 - `resume-run`: an earlier run ID; a target whose run has saved no tree yet
   restores that run's newest saved tree instead of syncing (use after a run

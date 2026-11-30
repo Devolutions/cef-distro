@@ -10,10 +10,6 @@ on:
         description: runs-on value as JSON, from scripts/runners.ps1
         type: string
         required: true
-      runners:
-        description: Runners option the runner comes from
-        type: string
-        required: true
       stage-minutes:
         type: string
         required: true
@@ -46,7 +42,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s2:
     name: stage 2
     needs: [s1]
@@ -65,7 +60,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s3:
     name: stage 3
     needs: [s2, s1]
@@ -84,7 +78,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s4:
     name: stage 4
     needs: [s3, s2, s1]
@@ -103,7 +96,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s5:
     name: stage 5
     needs: [s4, s3, s2]
@@ -122,7 +114,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s6:
     name: stage 6
     needs: [s5, s4, s3]
@@ -141,7 +132,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s7:
     name: stage 7
     needs: [s6, s5, s4]
@@ -160,7 +150,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s8:
     name: stage 8
     needs: [s7, s6, s5]
@@ -179,7 +168,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s9:
     name: stage 9
     needs: [s8, s7, s6]
@@ -198,7 +186,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s10:
     name: stage 10
     needs: [s9, s8, s7]
@@ -217,7 +204,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s11:
     name: stage 11
     needs: [s10, s9, s8]
@@ -236,7 +222,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s12:
     name: stage 12
     needs: [s11, s10, s9]
@@ -255,7 +240,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s13:
     name: stage 13
     needs: [s12, s11, s10]
@@ -274,7 +258,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s14:
     name: stage 14
     needs: [s13, s12, s11]
@@ -293,7 +276,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s15:
     name: stage 15
     needs: [s14, s13, s12]
@@ -312,7 +294,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   s16:
     name: stage 16
     needs: [s15, s14, s13]
@@ -331,7 +312,6 @@ jobs:
           budget-minutes: ${{ inputs.stage-minutes }}
           resume-run: ${{ inputs.resume-run }}
           incremental: ${{ inputs.incremental }}
-          runners: ${{ inputs.runners }}
   verdict:
     needs: [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16]
     if: ${{ always() }}

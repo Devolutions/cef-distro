@@ -9,7 +9,8 @@ on:
       runners:
         description: >-
           Runners to build on: github_free (GitHub free tier hosted runners) or the
-          warpbuild runner group's 8, 16 or 32 vCPU runners (macOS always on 12 vCPU)
+          warpbuild runner group's 8, 16 or 32 vCPU runners for Linux and Windows
+          (macOS always builds on the hosted macos-26)
         type: choice
         options: [github_free, warpbuild_8x, warpbuild_16x, warpbuild_32x]
         default: github_free
@@ -23,8 +24,8 @@ on:
         default: true
       stage-minutes:
         description: >-
-          Minutes each stage builds before saving the tree; empty for 280 on github_free
-          and 600 on warpbuild (lower only to test resumption)
+          Minutes each stage builds before saving the tree; empty for 280 on hosted
+          runners and 600 on WarpBuild (lower only to test resumption)
         type: string
         default: ""
       resume-run:
@@ -49,8 +50,6 @@ jobs:
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
       runners: ${{ steps.targets.outputs.runners }}
-      stage-minutes: ${{ steps.targets.outputs.stage-minutes }}
-      timeout-minutes: ${{ steps.targets.outputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - id: targets
@@ -64,10 +63,11 @@ jobs:
           $targets = ./scripts/targets.ps1 -Targets $env:TARGETS -SkipMacOS:($env:SKIP_MACOS -eq 'true')
           $plan = ./scripts/runners.ps1 -Runners $env:RUNNERS -Targets $targets -StageMinutes $env:STAGE_MINUTES | ConvertFrom-Json
           "targets=$targets" >> $env:GITHUB_OUTPUT
-          "runners=$($plan.runners | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
-          "stage-minutes=$($plan.stage_minutes)" >> $env:GITHUB_OUTPUT
-          "timeout-minutes=$($plan.timeout_minutes)" >> $env:GITHUB_OUTPUT
-          "Runners: $env:RUNNERS; stages build $($plan.stage_minutes) minutes" >> $env:GITHUB_STEP_SUMMARY
+          "runners=$($plan | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+          foreach ($target in $plan.PSObject.Properties) {
+            $t = $target.Value
+            "- $($target.Name): $($t.runner), stages build $($t.stage_minutes) minutes" >> $env:GITHUB_STEP_SUMMARY
+          }
 
   build:
     needs: plan
@@ -79,10 +79,9 @@ jobs:
     uses: ./.github/workflows/build-target.yml
     with:
       target: ${{ matrix.target }}
-      runner: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target] }}
-      runners: ${{ inputs.runners || 'github_free' }}
-      stage-minutes: ${{ needs.plan.outputs.stage-minutes }}
-      timeout-minutes: ${{ needs.plan.outputs.timeout-minutes }}
+      runner: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].runner }}
+      stage-minutes: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].stage_minutes }}
+      timeout-minutes: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].timeout_minutes }}
       resume-run: ${{ inputs.resume-run }}
       incremental: ${{ inputs.incremental }}
 

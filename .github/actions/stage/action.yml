@@ -27,10 +27,6 @@ inputs:
       next build's seed
     required: false
     default: "true"
-  runners:
-    description: Runners option of the build (scripts/runners.ps1), such as github_free or warpbuild_16x
-    required: false
-    default: github_free
 outputs:
   complete:
     description: Whether every build target finished in this stage or an earlier one
@@ -42,16 +38,13 @@ runs:
       shell: bash
       env:
         BUDGET: ${{ inputs.budget-minutes }}
-        RUNNERS: ${{ inputs.runners }}
       run: |
         set -euo pipefail
-        hosted_macos=false
-        if [ "$RUNNER_OS" = macOS ] && [ "$RUNNERS" = github_free ]; then hosted_macos=true; fi
         # Hosted macOS runners start failing file I/O (EILSEQ, lost files, then
         # the runner itself crashes) from about three hours into a job, as early
         # as 2h58m. Stop early enough that the restore, build, save and upload
         # all end by about 2h45m.
-        if [ "$hosted_macos" = true ] && [ "$BUDGET" -gt 150 ]; then
+        if [ "$RUNNER_OS" = macOS ] && [ "$BUDGET" -gt 150 ]; then
           echo "Capping the macOS build budget at 150 of $BUDGET minutes"
           BUDGET=150
         fi
@@ -63,7 +56,7 @@ runs:
         # six-hour job leaves after the deadline. On macOS packing alone takes
         # about 22, so it must start by 2h25m to end before file I/O starts failing.
         seed_by=$(( deadline + 40 * 60 ))
-        if [ "$hosted_macos" = true ] && [ "$seed_by" -gt $(( start + 145 * 60 )) ]; then
+        if [ "$RUNNER_OS" = macOS ] && [ "$seed_by" -gt $(( start + 145 * 60 )) ]; then
           seed_by=$(( start + 145 * 60 ))
         fi
         echo "CEF_SEED_BY=$seed_by" >> "$GITHUB_ENV"

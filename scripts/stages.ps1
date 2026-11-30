@@ -16,10 +16,6 @@ $lines.AddRange([string[]]@(
     '        description: runs-on value as JSON, from scripts/runners.ps1',
     '        type: string',
     '        required: true',
-    '      runners:',
-    '        description: Runners option the runner comes from',
-    '        type: string',
-    '        required: true',
     '      stage-minutes:',
     '        type: string',
     '        required: true',
@@ -67,8 +63,7 @@ foreach ($stage in 1..16) {
         "          stage: `"$stage`"",
         '          budget-minutes: ${{ inputs.stage-minutes }}',
         '          resume-run: ${{ inputs.resume-run }}',
-        '          incremental: ${{ inputs.incremental }}',
-        '          runners: ${{ inputs.runners }}'
+        '          incremental: ${{ inputs.incremental }}'
     ))
 }
 $needs = (1..16 | ForEach-Object { "s$_" }) -join ', '
