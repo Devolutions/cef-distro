@@ -129,6 +129,9 @@ into `build-target.yml` (regenerate with `pwsh scripts/stages.ps1`):
    packing the tree takes about 22 minutes and file I/O fails from about
    three hours. A runner lost while saving the seed does not cost the build:
    the retry stage finds the candidate already uploaded and stops there.
+   Once the new seed is uploaded, `scripts/prune-seeds.ps1` deletes that
+   target's older seeds (about 13 GB each), since only the newest is ever
+   updated; a seed newer than the one just uploaded is left alone.
 5. **Incremental builds**: when a stage would otherwise sync from scratch and
    a seed exists, it restores the newest seed instead and moves it to the pins in place with `scripts/update.ps1`,
    following the same steps as a fresh sync. `scripts/checkouts.py` first
@@ -142,7 +145,8 @@ into `build-target.yml` (regenerate with `pwsh scripts/stages.ps1`):
    which runs the same update on a saved tree and counts what ninja would
    rebuild). A seed that fails to download, restore or update falls back to a
    fresh sync. Dispatch **Promote tree to seed** (`seed.yml`) to make a tree
-   an earlier run saved, finished or not, the seed for the next build.
+   an earlier run saved, finished or not, the seed for the next build; it
+   deletes the target's older seeds too.
 6. The **release** workflow (`release.yml`) first checks that each patched
    library loads on a native runner. It checks every candidate's checksum and
    that its manifest carries this checkout's pins and patch blobs and matches

@@ -314,6 +314,7 @@ runs:
         ls -la "$CEF_PARTS/seed"
 
     - name: Upload seed
+      id: upload-seed
       if: steps.seed.outcome == 'success'
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -323,6 +324,17 @@ runs:
         if-no-files-found: error
         retention-days: 30
         compression-level: 0
+
+    # Only the newest seed is ever updated; older ones only cost storage.
+    - name: Delete older seeds
+      if: steps.upload-seed.outcome == 'success'
+      continue-on-error: true
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TARGET: ${{ inputs.target }}
+        KEEP: ${{ steps.upload-seed.outputs.artifact-id }}
+      run: ./scripts/prune-seeds.ps1 -Target $env:TARGET -Keep $env:KEEP
 
     # A finished build whose distribution fails keeps its tree, so a retry stage
     # or resume-run redoes only the distribution instead of the last build stage.

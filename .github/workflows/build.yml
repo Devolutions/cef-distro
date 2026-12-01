@@ -39,7 +39,8 @@ on:
         default: true
 permissions:
   contents: read
-  actions: read
+  # write: deletes the seeds a newer seed replaces.
+  actions: write
 concurrency:
   group: build-${{ github.ref }}-${{ inputs.targets }}
   cancel-in-progress: false

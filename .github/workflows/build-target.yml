@@ -28,7 +28,7 @@ on:
         default: true
 permissions:
   contents: read
-  actions: read
+  actions: write
 jobs:
   s1:
     name: stage 1

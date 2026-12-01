@@ -34,7 +34,7 @@ $lines.AddRange([string[]]@(
     '        default: true',
     'permissions:',
     '  contents: read',
-    '  actions: read',
+    '  actions: write',
     'jobs:'
 ))
 foreach ($stage in 1..16) {
