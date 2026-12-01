@@ -140,7 +140,7 @@ runs:
         git config --global core.filemode false
         git config --global core.longpaths true
         ./scripts/windows-sdk.ps1
-        Get-PSDrive C, D | Format-Table -AutoSize
+        Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize
 
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
       if: steps.finished.outputs.candidate != 'true'
