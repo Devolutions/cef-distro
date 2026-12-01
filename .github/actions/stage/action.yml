@@ -46,11 +46,13 @@ runs:
         BUDGET: ${{ inputs.budget-minutes }}
       run: |
         set -euo pipefail
-        # Hosted macOS runners start failing file I/O (EILSEQ, lost files, then
-        # the runner itself crashes) from about three hours into a job, as early
-        # as 2h58m. Stop early enough that the restore, build, save and upload
-        # all end by about 2h45m.
-        if [ "$RUNNER_OS" = macOS ] && [ "$BUDGET" -gt 150 ]; then
+        # GitHub-hosted macOS runners start failing file I/O (EILSEQ, lost files,
+        # then the runner itself crashes) from about three hours into a job, as
+        # early as 2h58m. Stop early enough that the restore, build, save and
+        # upload all end by about 2h45m. WarpBuild's macOS runners are not capped.
+        hosted_macos=false
+        if [ "$RUNNER_OS" = macOS ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then hosted_macos=true; fi
+        if [ "$hosted_macos" = true ] && [ "$BUDGET" -gt 150 ]; then
           echo "Capping the macOS build budget at 150 of $BUDGET minutes"
           BUDGET=150
         fi
@@ -59,17 +61,18 @@ runs:
         echo "CEF_DEADLINE=$deadline" >> "$GITHUB_ENV"
         # Latest time a finished build may start saving its seed. A seed save
         # takes up to about 35 minutes on Linux and Windows, inside the 80 the
-        # six-hour job leaves after the deadline. On macOS packing alone takes
-        # about 22, so it must start by 2h25m to end before file I/O starts failing.
+        # six-hour job leaves after the deadline. On hosted macOS packing alone
+        # takes about 22, so it must start by 2h25m to end before file I/O starts
+        # failing.
         seed_by=$(( deadline + 40 * 60 ))
-        if [ "$RUNNER_OS" = macOS ] && [ "$seed_by" -gt $(( start + 145 * 60 )) ]; then
+        if [ "$hosted_macos" = true ] && [ "$seed_by" -gt $(( start + 145 * 60 )) ]; then
           seed_by=$(( start + 145 * 60 ))
         fi
         echo "CEF_SEED_BY=$seed_by" >> "$GITHUB_ENV"
         # Every stage must use the same absolute tree path so ninja state stays valid.
         case "$RUNNER_OS" in
           Linux) tree=/home/runner/cefb; parts=/mnt/cef-parts ;;
-          macOS) tree=/Users/runner/cefb; parts=/Users/runner/cef-parts ;;
+          macOS) tree=$HOME/cefb; parts=$HOME/cef-parts ;;
           # Hosted Windows runners have a large D: drive; WarpBuild's may have C: only.
           Windows) drive=D; [ -d /d ] || drive=C; tree=$drive:/cefb; parts=$drive:/cef-parts ;;
         esac

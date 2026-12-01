@@ -9,10 +9,10 @@
 # warpbuild_<n>x are the <n>-vCPU x64
 # runners of the Devolutions warpbuild runner group, with the labels RDM uses
 # (warp-ubuntu-latest-x64-<n>x, warp-windows-latest-x64-<n>x); the arm64 targets
-# cross-compile there too. Their jobs are not held to six hours, so a stage
-# builds 600 minutes by default and most targets finish in one. Like RDM, which
-# builds macOS on GitHub-hosted runners only, the warpbuild options build macOS
-# on the hosted macos-26 runner.
+# cross-compile there too. Both macOS targets build on WarpBuild's Apple Silicon
+# warp-macos-26-arm64-12x (12 vCPU, 28 GB) whatever the size, since its 6x has
+# too little disk for a CEF tree. WarpBuild jobs are not held to six hours, so a
+# stage builds 600 minutes by default and most targets finish in one.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Runners,
@@ -29,8 +29,8 @@ if ($StageMinutes -ne '' -and $StageMinutes -notmatch '^[1-9][0-9]{0,3}$') { thr
 $plan = [ordered]@{}
 foreach ($target in @(ConvertFrom-Json -InputObject $Targets)) {
     $os = $target.Split('-')[0]
-    $label = if ($size -and $os -ne 'macos') {
-        @{ linux = "warp-ubuntu-latest-x64-${size}x"; windows = "warp-windows-latest-x64-${size}x" }[$os]
+    $label = if ($size) {
+        @{ linux = "warp-ubuntu-latest-x64-${size}x"; windows = "warp-windows-latest-x64-${size}x"; macos = 'warp-macos-26-arm64-12x' }[$os]
     }
     if ($label) {
         $runner = [ordered]@{ group = 'warpbuild'; labels = $label }

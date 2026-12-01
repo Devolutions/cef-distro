@@ -25,11 +25,11 @@ Assert-Target $large 'macos-arm64' '"macos-26-xlarge"' '280' '355' 'false'
 $warp = & $script -Runners warpbuild_16x -Targets $all | ConvertFrom-Json
 Assert-Target $warp 'linux-arm64' '{"group":"warpbuild","labels":"warp-ubuntu-latest-x64-16x"}' '600' '690' 'false'
 Assert-Target $warp 'windows-x64' '{"group":"warpbuild","labels":"warp-windows-latest-x64-16x"}' '600' '690' 'false'
-Assert-Target $warp 'macos-arm64' '"macos-26"' '280' '355' 'true'
+Assert-Target $warp 'macos-arm64' '{"group":"warpbuild","labels":"warp-macos-26-arm64-12x"}' '600' '690' 'false'
 
 $small = & $script -Runners warpbuild_8x -Targets '["windows-arm64","macos-x64"]' -StageMinutes 30 | ConvertFrom-Json
 Assert-Target $small 'windows-arm64' '{"group":"warpbuild","labels":"warp-windows-latest-x64-8x"}' '30' '120' 'false'
-Assert-Target $small 'macos-x64' '"macos-26"' '30' '355' 'true'
+Assert-Target $small 'macos-x64' '{"group":"warpbuild","labels":"warp-macos-26-arm64-12x"}' '30' '120' 'false'
 Assert-Equal (& $script -Runners warpbuild_32x -Targets '["linux-x64"]' | ConvertFrom-Json).'linux-x64'.runner `
     '{"group":"warpbuild","labels":"warp-ubuntu-latest-x64-32x"}'
 

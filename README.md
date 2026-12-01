@@ -64,15 +64,16 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
     build on the 8, 16 or 32 vCPU x64 runners of the Devolutions `warpbuild`
     runner group, with the labels RDM uses (`warp-ubuntu-latest-x64-<n>x`,
     `warp-windows-latest-x64-<n>x`); the arm64 targets cross-compile there
-    too. Like RDM, which builds macOS on GitHub-hosted runners only, macOS
-    still builds on the hosted `macos-26`. Saved trees record their absolute
+    too. Both macOS targets build on WarpBuild's Apple Silicon
+    `warp-macos-26-arm64-12x` (12 vCPU, 28 GB) whatever the size, since the
+    6x has too little disk for a CEF tree. Saved trees record their absolute
     path and resume only at that path, so a seed saved on other runners whose
     tree path differs falls back to a fresh sync.
 - `stage-minutes`: build time per stage; empty (the default) for 280 on
   GitHub-hosted runners and 600 on WarpBuild, whose jobs are not held to six hours,
   so most targets finish in one stage (lower only to test resumption). A
   WarpBuild stage job times out 90 minutes after its build time, a hosted
-  one at 355 minutes. Hosted macOS stages build at most 150 minutes,
+  one at 355 minutes. GitHub-hosted macOS stages build at most 150 minutes,
   because hosted macOS runners start failing file I/O and crashing from
   about three hours into a job (as early as 2h58m), well inside the
   six-hour job limit; such a stage ends by about 2h45m.
@@ -122,7 +123,8 @@ into `build-target.yml` (regenerate with `pwsh scripts/stages.ps1`):
    and `sbom.spdx.json` are uploaded. It then saves the
    finished tree as a `seed-<target>` artifact (kept 30 days) for the next
    build, unless the job has too little time left: 40 minutes past the
-   deadline on Linux and Windows, and 2h25m into the job on macOS, where
+   deadline on Linux, Windows and WarpBuild macOS, and 2h25m into the job on
+   GitHub-hosted macOS, where
    packing the tree takes about 22 minutes and file I/O fails from about
    three hours. A runner lost while saving the seed does not cost the build:
    the retry stage finds the candidate already uploaded and stops there.

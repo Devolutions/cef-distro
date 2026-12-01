@@ -11,7 +11,7 @@ on:
           Runners to build on: github_free (GitHub free tier hosted runners),
           github_large (the org's larger GitHub-hosted runners), or the warpbuild
           runner group's 8, 16 or 32 vCPU runners for Linux and Windows (macOS on
-          the hosted macos-26)
+          its 12 vCPU Apple Silicon runner)
         type: choice
         options: [github_free, github_large, warpbuild_8x, warpbuild_16x, warpbuild_32x]
         default: github_free
