@@ -51,8 +51,6 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
 
 - `targets`: JSON list from `linux-x64`, `linux-arm64`, `windows-x64`,
   `windows-arm64`, `macos-x64`, `macos-arm64` (default: all six).
-- `skip-macos`: drop the macOS targets from `targets`. macOS builds are
-  deferred, not removed; leave this unset to build macOS again.
 - `publish`: create one release when every requested target succeeds.
 - `runners`: where to build (`scripts/runners.ps1`).
   - `github_free` (default): the GitHub free tier's hosted runners
@@ -163,7 +161,7 @@ into `build-target.yml` (regenerate with `pwsh scripts/stages.ps1`):
    Dispatch **Publish release** directly
    with a JSON list of run IDs to assemble targets built by different runs
    (earlier runs win). Set `dry-run` to verify without publishing, and
-   `skip-macos` to release only Linux and Windows while macOS is pending.
+   `targets` to release fewer targets (as a prerelease).
 
 Runners: `ubuntu-24.04` (arm64 is cross-compiled with CEF's sysroot),
 `windows-2025` (installs Windows SDK 10.0.28000 required by Chromium 156) and

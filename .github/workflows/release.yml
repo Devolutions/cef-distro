@@ -11,9 +11,6 @@ on:
       dry-run:
         type: boolean
         default: false
-      skip-macos:
-        type: boolean
-        default: false
   workflow_dispatch:
     inputs:
       runs:
@@ -26,10 +23,6 @@ on:
         default: '["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "macos-x64", "macos-arm64"]'
       dry-run:
         description: Verify candidates without publishing a release
-        type: boolean
-        default: false
-      skip-macos:
-        description: Drop macOS targets from the list (macOS builds are deferred, not removed)
         type: boolean
         default: false
 permissions:
@@ -49,9 +42,8 @@ jobs:
         shell: pwsh
         env:
           TARGETS: ${{ inputs.targets }}
-          SKIP_MACOS: ${{ inputs.skip-macos }}
         run: |
-          $targets = ./scripts/targets.ps1 -Targets $env:TARGETS -SkipMacOS:($env:SKIP_MACOS -eq 'true')
+          $targets = ./scripts/targets.ps1 -Targets $env:TARGETS
           "targets=$targets" >> $env:GITHUB_OUTPUT
 
   native-smoke:

@@ -15,10 +15,6 @@ on:
         type: choice
         options: [github_free, github_large, warpbuild_8x, warpbuild_16x, warpbuild_32x]
         default: github_free
-      skip-macos:
-        description: Drop macOS targets from the list (macOS builds are deferred, not removed)
-        type: boolean
-        default: false
       publish:
         description: Publish a prerelease when every requested target succeeds
         type: boolean
@@ -58,11 +54,10 @@ jobs:
         shell: pwsh
         env:
           TARGETS: ${{ inputs.targets }}
-          SKIP_MACOS: ${{ inputs.skip-macos }}
           RUNNERS: ${{ inputs.runners || 'github_free' }}
           STAGE_MINUTES: ${{ inputs.stage-minutes }}
         run: |
-          $targets = ./scripts/targets.ps1 -Targets $env:TARGETS -SkipMacOS:($env:SKIP_MACOS -eq 'true')
+          $targets = ./scripts/targets.ps1 -Targets $env:TARGETS
           $plan = ./scripts/runners.ps1 -Runners $env:RUNNERS -Targets $targets -StageMinutes $env:STAGE_MINUTES | ConvertFrom-Json
           "targets=$targets" >> $env:GITHUB_OUTPUT
           "runners=$($plan | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT

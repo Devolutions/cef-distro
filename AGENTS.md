@@ -3,9 +3,9 @@
 - Use PowerShell for repository-owned scripts instead of Python. Migrate the
   existing Python orchestration; upstream CEF and depot_tools still require
   their own Python tools.
-- Use Apple Silicon GitHub-hosted runners for both macOS build architectures.
-- Releases include macOS; `skip-macos` builds and releases only Linux and
-  Windows when macOS runners are unavailable. Keep the macOS build support.
+- Use Apple Silicon runners (GitHub-hosted or WarpBuild) for both macOS build
+  architectures.
+- Releases include macOS. Keep the macOS build support.
 
 ## Rebasing the patches onto a new upstream release
 

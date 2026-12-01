@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Targets,
-    [switch]$SkipMacOS
+    [Parameter(Mandatory)][string]$Targets
 )
 $ErrorActionPreference = 'Stop'
 
@@ -10,6 +9,6 @@ $requested = @(ConvertFrom-Json -InputObject $Targets)
 foreach ($target in $requested) {
     if ($target -notin $known) { throw "Unsupported target: $target" }
 }
-$selected = @($requested | Where-Object { -not ($SkipMacOS -and $_ -like 'macos-*') } | Select-Object -Unique)
+$selected = @($requested | Select-Object -Unique)
 if ($selected.Count -eq 0) { throw 'No targets selected' }
 ConvertTo-Json -InputObject $selected -Compress
