@@ -62,8 +62,9 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
     `macos-26-xlarge`), billed per minute and still held to six-hour jobs.
   - `warpbuild_8x`, `warpbuild_16x`, `warpbuild_32x`: Linux and Windows
     build on the 8, 16 or 32 vCPU x64 runners of the Devolutions `warpbuild`
-    runner group, with the labels RDM uses (`warp-ubuntu-latest-x64-<n>x`,
-    `warp-windows-latest-x64-<n>x`); the arm64 targets cross-compile there
+    runner group: `warp-ubuntu-latest-x64-<n>x` (Ubuntu 24.04) as RDM uses,
+    and `warp-windows-2025-x64-<n>x` (Windows Server 2025 with Visual Studio
+    2022, matching the hosted `windows-2025`); the arm64 targets cross-compile there
     too. Both macOS targets build on WarpBuild's Apple Silicon
     `warp-macos-26-arm64-12x` (12 vCPU, 28 GB) whatever the size, since the
     6x has too little disk for a CEF tree. Saved trees record their absolute

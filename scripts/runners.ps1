@@ -7,9 +7,10 @@
 # GitHub-hosted runners RDM uses (ubuntu-latest-16-cores, windows-latest-16-cores,
 # macos-26-xlarge), still six-hour jobs, with ninja's default job count.
 # warpbuild_<n>x are the <n>-vCPU x64
-# runners of the Devolutions warpbuild runner group, with the labels RDM uses
-# (warp-ubuntu-latest-x64-<n>x, warp-windows-latest-x64-<n>x); the arm64 targets
-# cross-compile there too. Both macOS targets build on WarpBuild's Apple Silicon
+# runners of the Devolutions warpbuild runner group: warp-ubuntu-latest-x64-<n>x
+# (Ubuntu 24.04) as RDM uses, and warp-windows-2025-x64-<n>x (Windows Server 2025
+# with Visual Studio 2022, matching the hosted windows-2025; warp-windows-latest
+# is Server 2022); the arm64 targets cross-compile there too. Both macOS targets build on WarpBuild's Apple Silicon
 # warp-macos-26-arm64-12x (12 vCPU, 28 GB) whatever the size, since its 6x has
 # too little disk for a CEF tree. WarpBuild jobs are not held to six hours, so a
 # stage builds 600 minutes by default and most targets finish in one.
@@ -30,7 +31,7 @@ $plan = [ordered]@{}
 foreach ($target in @(ConvertFrom-Json -InputObject $Targets)) {
     $os = $target.Split('-')[0]
     $label = if ($size) {
-        @{ linux = "warp-ubuntu-latest-x64-${size}x"; windows = "warp-windows-latest-x64-${size}x"; macos = 'warp-macos-26-arm64-12x' }[$os]
+        @{ linux = "warp-ubuntu-latest-x64-${size}x"; windows = "warp-windows-2025-x64-${size}x"; macos = 'warp-macos-26-arm64-12x' }[$os]
     }
     if ($label) {
         $runner = [ordered]@{ group = 'warpbuild'; labels = $label }
