@@ -17,10 +17,26 @@ on:
         description: JSON list of build run IDs to take candidates from; earlier runs win
         type: string
         required: true
-      targets:
-        description: JSON list of targets the release must contain
-        type: string
-        default: '["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "macos-x64", "macos-arm64"]'
+      linux:
+        description: Release Linux
+        type: boolean
+        default: true
+      windows:
+        description: Release Windows
+        type: boolean
+        default: true
+      macos:
+        description: Release macOS
+        type: boolean
+        default: true
+      x64:
+        description: Release x64 for each ticked platform
+        type: boolean
+        default: true
+      arm64:
+        description: Release arm64 for each ticked platform
+        type: boolean
+        default: true
       dry-run:
         description: Verify candidates without publishing a release
         type: boolean
@@ -41,9 +57,19 @@ jobs:
       - id: targets
         shell: pwsh
         env:
+          # A calling build passes its targets; a dispatch ticks boxes.
           TARGETS: ${{ inputs.targets }}
+          LINUX: ${{ inputs.linux }}
+          WINDOWS: ${{ inputs.windows }}
+          MACOS: ${{ inputs.macos }}
+          X64: ${{ inputs.x64 }}
+          ARM64: ${{ inputs.arm64 }}
         run: |
-          $targets = ./scripts/targets.ps1 -Targets $env:TARGETS
+          $targets = if ($env:TARGETS) {
+            ./scripts/targets.ps1 -Targets $env:TARGETS
+          } else {
+            ./scripts/targets.ps1 -Linux $env:LINUX -Windows $env:WINDOWS -MacOS $env:MACOS -X64 $env:X64 -Arm64 $env:ARM64
+          }
           "targets=$targets" >> $env:GITHUB_OUTPUT
 
   native-smoke:

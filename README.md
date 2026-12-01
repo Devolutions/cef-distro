@@ -49,8 +49,11 @@ only the touched pinned upstream files and applies all patches in order.
 
 Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
 
-- `targets`: JSON list from `linux-x64`, `linux-arm64`, `windows-x64`,
-  `windows-arm64`, `macos-x64`, `macos-arm64` (default: all six).
+- `linux`, `windows`, `macos` and `x64`, `arm64`: the platforms and
+  architectures to build, all ticked by default; every ticked platform builds
+  for every ticked architecture (untick `macos` to build Linux and Windows
+  only, or `x64` to build arm64 only). From the command line, pass for example
+  `-f macos=false`.
 - `publish`: create one release when every requested target succeeds.
 - `runners`: where to build (`scripts/runners.ps1`).
   - `github_free` (default): the GitHub free tier's hosted runners
@@ -160,8 +163,8 @@ into `build-target.yml` (regenerate with `pwsh scripts/stages.ps1`):
    prerelease.
    Dispatch **Publish release** directly
    with a JSON list of run IDs to assemble targets built by different runs
-   (earlier runs win). Set `dry-run` to verify without publishing, and
-   `targets` to release fewer targets (as a prerelease).
+   (earlier runs win). Set `dry-run` to verify without publishing, and untick
+   platforms or architectures to release fewer targets (as a prerelease).
 
 Runners: `ubuntu-24.04` (arm64 is cross-compiled with CEF's sysroot),
 `windows-2025` (installs Windows SDK 10.0.28000 required by Chromium 156) and

@@ -2,10 +2,26 @@ name: Build patched CEF
 on:
   workflow_dispatch:
     inputs:
-      targets:
-        description: JSON list of targets to build
-        type: string
-        default: '["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "macos-x64", "macos-arm64"]'
+      linux:
+        description: Build Linux
+        type: boolean
+        default: true
+      windows:
+        description: Build Windows
+        type: boolean
+        default: true
+      macos:
+        description: Build macOS
+        type: boolean
+        default: true
+      x64:
+        description: Build x64 for each ticked platform
+        type: boolean
+        default: true
+      arm64:
+        description: Build arm64 for each ticked platform
+        type: boolean
+        default: true
       runners:
         description: >-
           Runners to build on: github_free (GitHub free tier hosted runners),
@@ -38,7 +54,7 @@ permissions:
   # write: deletes the seeds a newer seed replaces.
   actions: write
 concurrency:
-  group: build-${{ github.ref }}-${{ inputs.targets }}
+  group: build-${{ github.ref }}-${{ format('{0}-{1}-{2}-{3}-{4}', inputs.linux, inputs.windows, inputs.macos, inputs.x64, inputs.arm64) }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -53,11 +69,15 @@ jobs:
       - id: targets
         shell: pwsh
         env:
-          TARGETS: ${{ inputs.targets }}
+          LINUX: ${{ inputs.linux }}
+          WINDOWS: ${{ inputs.windows }}
+          MACOS: ${{ inputs.macos }}
+          X64: ${{ inputs.x64 }}
+          ARM64: ${{ inputs.arm64 }}
           RUNNERS: ${{ inputs.runners || 'github_free' }}
           STAGE_MINUTES: ${{ inputs.stage-minutes }}
         run: |
-          $targets = ./scripts/targets.ps1 -Targets $env:TARGETS
+          $targets = ./scripts/targets.ps1 -Linux $env:LINUX -Windows $env:WINDOWS -MacOS $env:MACOS -X64 $env:X64 -Arm64 $env:ARM64
           $plan = ./scripts/runners.ps1 -Runners $env:RUNNERS -Targets $targets -StageMinutes $env:STAGE_MINUTES | ConvertFrom-Json
           "targets=$targets" >> $env:GITHUB_OUTPUT
           "runners=$($plan | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
