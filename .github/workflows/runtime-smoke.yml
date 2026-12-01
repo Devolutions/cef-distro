@@ -79,7 +79,8 @@ jobs:
           $path = (Resolve-Path $env:CEF_ARCHIVE).ProviderPath
           New-Item -ItemType HardLink -Path (Join-Path $directory ([IO.Path]::GetFileName($path))) -Target $path | Out-Null
           $out = Join-Path $env:RUNNER_TEMP 'prepare-output'
-          ./scripts/release.ps1 -Build $build -Output $out -Platform $platform -Arch $arch -Revision $env:GITHUB_SHA
+          $sbom = (Resolve-Path (Join-Path 'candidate' 'sbom.spdx.json')).ProviderPath
+          ./scripts/release.ps1 -Build $build -Output $out -Platform $platform -Arch $arch -Revision $env:GITHUB_SHA -Sbom $sbom
           $manifest = Get-Content -Raw (Join-Path $out 'manifest.json') | ConvertFrom-Json
           if ($manifest.sha256 -cne $env:CEF_SHA256) { throw 'Prepared archive checksum changed' }
           Remove-Item -LiteralPath $out -Recurse -Force
