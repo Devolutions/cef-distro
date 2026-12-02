@@ -1,6 +1,6 @@
 name: Probe SBOM
 # Restores a tree saved by a build and writes its SBOM with scripts/sbom.ps1,
-# as a finished build stage does. Nothing is built.
+# as a finished build does. Nothing is built.
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +14,7 @@ on:
         required: true
         type: string
       artifact:
-        description: Exact tree artifact name, such as seed-linux-x64 or tree-macos-x64-1
+        description: Exact tree artifact name, such as seed-linux-x64
         required: true
         type: string
 permissions:
@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The same absolute tree path as the build stages.
+          # The same absolute tree path as the build.
           case "$RUNNER_OS" in
             Linux) tree=/home/runner/cefb; parts=/mnt/cef-parts ;;
             macOS) tree=/Users/runner/cefb; parts=/Users/runner/cef-parts ;;

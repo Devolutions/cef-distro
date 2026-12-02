@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       artifact:
-        description: Exact tree artifact name, such as tree-macos-x64-1
+        description: Exact seed artifact name, such as seed-macos-x64
         required: true
         type: string
 permissions:
@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The same absolute tree path as the build stages, so ninja state stays valid.
+          # The same absolute tree path as the build, so ninja state stays valid.
           case "$RUNNER_OS" in
             Linux) tree=/home/runner/cefb; parts=/mnt/cef-parts ;;
             macOS) tree=/Users/runner/cefb; parts=/Users/runner/cef-parts ;;

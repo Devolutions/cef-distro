@@ -24,28 +24,16 @@ on:
         default: true
       runners:
         description: >-
-          Runners to build on: github_free (GitHub free tier hosted runners),
-          github_large (the org's larger GitHub-hosted runners), the warpbuild
-          runner group's 8, 16 or 32 vCPU runners for Linux and Windows (macOS on
-          its 12 vCPU Apple Silicon runner), or warpbuild_balanced (arm64 on 32,
-          x64 on 16 vCPUs)
+          Runners to build on: warpbuild (the warpbuild runner group; arm64 on 32
+          vCPUs, x64 on 16, macOS on the 12 vCPU Apple Silicon runner) or github
+          (the org's larger GitHub-hosted runners)
         type: choice
-        options: [github_free, github_large, warpbuild_8x, warpbuild_16x, warpbuild_32x, warpbuild_balanced]
-        default: warpbuild_balanced
+        options: [warpbuild, github]
+        default: warpbuild
       publish:
-        description: Publish a prerelease when every requested target succeeds
+        description: Publish a release when every requested target succeeds
         type: boolean
         default: true
-      stage-minutes:
-        description: >-
-          Minutes each stage builds before saving the tree; empty for 280 on hosted
-          runners and 600 on WarpBuild (lower only to test resumption)
-        type: string
-        default: ""
-      resume-run:
-        description: Earlier run ID whose newest saved trees seed stage 1 (targets without one sync from scratch)
-        type: string
-        default: ""
       incremental:
         description: Update the previous build's finished tree in place instead of syncing from scratch
         type: boolean
@@ -75,16 +63,14 @@ jobs:
           MACOS: ${{ inputs.macos }}
           X64: ${{ inputs.x64 }}
           ARM64: ${{ inputs.arm64 }}
-          RUNNERS: ${{ inputs.runners || 'warpbuild_balanced' }}
-          STAGE_MINUTES: ${{ inputs.stage-minutes }}
+          RUNNERS: ${{ inputs.runners || 'warpbuild' }}
         run: |
           $targets = ./scripts/targets.ps1 -Linux $env:LINUX -Windows $env:WINDOWS -MacOS $env:MACOS -X64 $env:X64 -Arm64 $env:ARM64
-          $plan = ./scripts/runners.ps1 -Runners $env:RUNNERS -Targets $targets -StageMinutes $env:STAGE_MINUTES | ConvertFrom-Json
+          $runners = ./scripts/runners.ps1 -Runners $env:RUNNERS -Targets $targets
           "targets=$targets" >> $env:GITHUB_OUTPUT
-          "runners=$($plan | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
-          foreach ($target in $plan.PSObject.Properties) {
-            $t = $target.Value
-            "- $($target.Name): $($t.runner), stages build $($t.stage_minutes) minutes" >> $env:GITHUB_STEP_SUMMARY
+          "runners=$runners" >> $env:GITHUB_OUTPUT
+          foreach ($target in ($runners | ConvertFrom-Json).PSObject.Properties) {
+            "- $($target.Name): $($target.Value)" >> $env:GITHUB_STEP_SUMMARY
           }
 
   build:
@@ -94,21 +80,226 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
     name: ${{ matrix.target }}
-    uses: ./.github/workflows/build-target.yml
-    with:
-      target: ${{ matrix.target }}
-      runner: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].runner }}
-      stage-minutes: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].stage_minutes }}
-      timeout-minutes: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].timeout_minutes }}
-      ninja-memory-limit: ${{ fromJSON(needs.plan.outputs.runners)[matrix.target].ninja_memory_limit }}
-      resume-run: ${{ inputs.resume-run }}
-      incremental: ${{ inputs.incremental }}
+    runs-on: ${{ fromJSON(fromJSON(needs.plan.outputs.runners)[matrix.target]) }}
+    # GitHub-hosted jobs cannot run longer; every target finishes well within it.
+    timeout-minutes: 360
+    env:
+      TARGET: ${{ matrix.target }}
+      INCREMENTAL: ${{ inputs.incremental }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Record paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A seed saved after this time could still be uploading when the job times out.
+          echo "CEF_SEED_BY=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_ENV"
+          # Seeds only resume at the absolute path they were built at.
+          case "$RUNNER_OS" in
+            Linux) tree=/home/runner/cefb; parts=/mnt/cef-parts ;;
+            macOS) tree=$HOME/cefb; parts=$HOME/cef-parts ;;
+            # Larger GitHub-hosted Windows runners have a D: drive; WarpBuild's may have C: only.
+            Windows) drive=D; [ -d /d ] || drive=C; tree=$drive:/cefb; parts=$drive:/cef-parts ;;
+          esac
+          echo "CEF_TREE=$tree" >> "$GITHUB_ENV"
+          echo "CEF_PARTS=$parts" >> "$GITHUB_ENV"
+
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+            /usr/local/lib/node_modules /opt/google
+          sudo docker image prune --all --force >/dev/null || true
+          sudo mkdir -p /mnt/cef-parts
+          sudo chown "$(id -u):$(id -g)" /mnt/cef-parts
+          df -h / /mnt
+
+      - name: Select Xcode and free disk space (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_26.*.app | sort -V | tail -1)
+          xcode=$(cd -P "$xcode" && pwd)
+          sudo xcode-select --switch "$xcode"
+          # Remove other Xcodes for disk space; versioned names are often symlinks.
+          for other in /Applications/Xcode*.app; do
+            if [ ! -L "$other" ] && [ "$(cd -P "$other" && pwd)" != "$xcode" ]; then sudo rm -rf "$other"; fi
+          done
+          sudo rm -rf ~/Library/Android /usr/local/share/dotnet ~/.dotnet \
+            /Library/Developer/CoreSimulator ~/Library/Developer/CoreSimulator || true
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          # Xcode 26 ships without the Metal toolchain that ANGLE's shader build needs.
+          xcrun --find metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 || \
+            xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
+          df -h /
+
+      - name: Prepare Windows toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionPath $env:CEF_TREE, $env:CEF_PARTS -ErrorAction SilentlyContinue
+          git config --global core.autocrlf false
+          git config --global core.filemode false
+          git config --global core.longpaths true
+          ./scripts/windows-sdk.ps1
+          Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Find the newest seed
+        id: seed
+        if: env.INCREMENTAL == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=seed-$TARGET&per_page=50" \
+            --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$run" ]; then
+            echo "::notice::Updating the finished $TARGET tree of run $run in place"
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A seed that fails to download, restore or update falls back to a fresh sync.
+      - name: Download the seed
+        id: download
+        if: steps.seed.outputs.run
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: seed-${{ matrix.target }}
+          run-id: ${{ steps.seed.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ env.CEF_PARTS }}/in
+
+      - name: Restore the seed
+        id: restore
+        if: steps.download.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(tr -d '\r\n' < "$CEF_PARTS/in/host-arch.txt")" != "$(uname -m)" ]; then
+            echo "::error::The seed was built on a different host architecture."
+            exit 1
+          fi
+          # Ninja state is only valid at the path the tree was built at.
+          if [ "$(tr -d '\r\n' < "$CEF_PARTS/in/tree-path.txt")" != "$CEF_TREE" ]; then
+            echo "::error::The seed was built at $(cat "$CEF_PARTS/in/tree-path.txt"), not $CEF_TREE."
+            exit 1
+          fi
+          pwsh -NoProfile -File scripts/tree.ps1 -Mode unpack -Parts "$CEF_PARTS/in" -Directory "$CEF_TREE"
+
+      - name: Update the seed tree in place
+        id: update
+        if: steps.restore.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # In a child process: update.ps1 changes the environment it runs in.
+          pwsh -NoProfile -File ./scripts/update.ps1 -Directory $env:CEF_TREE -Target $env:TARGET `
+            -Record (Join-Path $env:RUNNER_TEMP 'cef-update-reverted.json')
+          if ($LASTEXITCODE -ne 0) { throw "Updating the seed tree failed: $LASTEXITCODE" }
+
+      - name: Sync, patch, and generate build files
+        if: steps.update.outcome != 'success'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path -LiteralPath $env:CEF_TREE) {
+            Write-Host '::warning::The seed tree could not be updated in place; syncing from scratch'
+            Remove-Item -LiteralPath $env:CEF_TREE -Recurse -Force
+          }
+          $parts = Join-Path $env:CEF_PARTS 'in'
+          if (Test-Path -LiteralPath $parts) { Remove-Item -LiteralPath $parts -Recurse -Force }
+          ./scripts/sync.ps1 -Directory $env:CEF_TREE -Target $env:TARGET
+
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build.ps1 -Directory $env:CEF_TREE -Target $env:TARGET
+
+      - name: Create minimal distribution, SBOM and verify patched exports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # distrib.ps1 runs in this process and removes TARGET from its environment.
+          $target = $env:TARGET
+          $platform, $arch = $target.Split('-')
+          & ./scripts/distrib.ps1 -Directory $env:CEF_TREE -Target $target
+          $sbom = Join-Path $env:RUNNER_TEMP 'sbom.spdx.json'
+          & ./scripts/sbom.ps1 -Directory $env:CEF_TREE -Target $target -Revision $env:GITHUB_SHA `
+            -Repository $env:GITHUB_REPOSITORY -Output $sbom
+          $candidate = Join-Path $env:RUNNER_TEMP 'candidate'
+          & ./scripts/release.ps1 -Build $env:CEF_TREE -Output $candidate `
+            -Platform $platform -Arch $arch -Revision $env:GITHUB_SHA -Sbom $sbom
+
+      - name: Upload candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ matrix.target }}
+          path: ${{ runner.temp }}/candidate/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      # The next build updates this finished tree in place and rebuilds only what
+      # changed (a fifth to a third of the build for a Chromium patch release). A
+      # seed that fails to save costs that build a fresh sync, not this one.
+      - name: Save finished tree as the next build's seed
+        id: save-seed
+        if: env.INCREMENTAL == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(date +%s)" -gt "$CEF_SEED_BY" ]; then
+            echo "::warning::Too little job time left to save the seed; the next build syncs from scratch"
+            exit 1
+          fi
+          rm -rf "$CEF_TREE/chromium/src/cef/binary_distrib" "$CEF_PARTS/in" "$CEF_PARTS/seed"
+          df -h "$CEF_TREE" "$CEF_PARTS" || true
+          pwsh -NoProfile -File scripts/tree.ps1 -Mode pack -Directory "$CEF_TREE" -Output "$CEF_PARTS/seed"
+          uname -m > "$CEF_PARTS/seed/host-arch.txt"
+          echo "$CEF_TREE" > "$CEF_PARTS/seed/tree-path.txt"
+          ls -la "$CEF_PARTS/seed"
+
+      - name: Upload seed
+        id: upload-seed
+        if: steps.save-seed.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seed-${{ matrix.target }}
+          path: ${{ env.CEF_PARTS }}/seed/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      # Only the newest seed is ever updated; older ones only cost storage.
+      - name: Delete older seeds
+        if: steps.upload-seed.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.upload-seed.outputs.artifact-id }}
+        run: ./scripts/prune-seeds.ps1 -Target $env:TARGET -Keep $env:KEEP
 
   release:
     needs: [plan, build]
-    # A stage that failed and was retried still fails its target's job, so do not
-    # require success here: release.yml refuses targets without a candidate.
-    if: ${{ !cancelled() && inputs.publish }}
+    if: inputs.publish
     permissions:
       contents: write
       actions: read

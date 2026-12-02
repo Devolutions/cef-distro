@@ -18,7 +18,6 @@ jobs:
           pwsh -File tests/test_rebase.ps1
       - name: Check orchestration
         run: |
-          pwsh -File scripts/stages.ps1 -Check
           pwsh -File tests/test_publish.ps1
           pwsh -File tests/test_targets.ps1
           pwsh -File tests/test_runners.ps1

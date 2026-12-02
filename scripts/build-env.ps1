@@ -41,11 +41,9 @@ function Install-DistroPatches([string]$Src, [string]$Cef) {
     }
 }
 
-# Official Chromium compile jobs can each take about 2 GiB. Ninja's default of
-# CPUs + 2 jobs fits the 16 GB Linux and Windows runners but makes the 7 GB macOS
-# runner swap until it stops responding, so memory also limits the job count on
-# the free hosted runners. Paid runners (CEF_NINJA_MEMORY_LIMIT=false) run
-# ninja's default.
+# Official Chromium compile jobs can each take about 2 GiB, so the job count is
+# ninja's default of CPUs + 2, but at most one job per 2 GiB of memory: a runner
+# or machine with less memory than that would swap until it stops responding.
 $CefBytesPerNinjaJob = 2GB
 
 function Get-CefNinjaJobs([long]$MemoryBytes, [int]$ProcessorCount) {
@@ -56,7 +54,6 @@ function Get-CefNinjaJobs([long]$MemoryBytes, [int]$ProcessorCount) {
         }
         return $jobs
     }
-    if ($env:CEF_NINJA_MEMORY_LIMIT -ceq 'false') { return $ProcessorCount + 2 }
     $byMemory = [Math]::Floor($MemoryBytes / $CefBytesPerNinjaJob)
     return [int][Math]::Max(1, [Math]::Min($ProcessorCount + 2, $byMemory))
 }

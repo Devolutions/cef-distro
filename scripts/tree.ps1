@@ -136,7 +136,7 @@ function Test-TreeChecksums([string]$Path) {
     return $null
 }
 
-# Decodes the parts as stored, so corruption fails this stage rather than the next one.
+# Decodes the parts as stored, so corruption fails the save rather than the next restore.
 function Test-TreeStream([string]$Path) {
     $check = Start-StreamProcess $zstd @('-q', '-t') $true $false
     try {

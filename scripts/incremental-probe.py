@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure how much of a saved build tree an in-place version update rebuilds.
 
-Run against a restored tree (CEF_TREE layout from the stage action) around the
+Run against a restored tree (CEF_TREE layout from the build workflow) around the
 in-place update that checkouts.py and the probe workflow perform:
 
   baseline  Record what ninja still has to build in the tree as saved.
