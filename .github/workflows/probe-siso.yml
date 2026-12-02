@@ -68,10 +68,23 @@ jobs:
           key: siso-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: siso-${{ inputs.target }}-
 
+      # A download can stall short of the end (seen at 99.3%); the action then
+      # reports a miss. Try once more before starting cold.
+      - name: Retry restoring the Siso cache
+        id: restore-retry
+        if: inputs.restore && steps.restore.outputs.cache-matched-key == ''
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.SISO_CACHE }}
+          key: siso-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: siso-${{ inputs.target }}-
+
       - name: Start the cache server
         shell: bash
         env:
-          RESTORED: ${{ steps.restore.outcome == 'success' && steps.restore.outputs.cache-matched-key != '' }}
+          RESTORED: ${{ (steps.restore.outputs.cache-matched-key || steps.restore-retry.outputs.cache-matched-key) != '' }}
         run: |
           set -euo pipefail
           if [ "$RESTORED" != true ]; then
@@ -112,7 +125,7 @@ jobs:
           {
             echo "## Siso cache probe: $TARGET"
             echo
-            echo "- Restored cache: ${{ steps.restore.outputs.cache-matched-key || 'none' }}"
+            echo "- Restored cache: ${{ steps.restore.outputs.cache-matched-key || steps.restore-retry.outputs.cache-matched-key || 'none' }}"
             echo "- Build: ${{ steps.build.outcome }}"
             if [ -f "$out/libcef.so" ]; then
               echo "- libcef.so sha256: \`$(sha256sum "$out/libcef.so" | cut -d' ' -f1)\`"
@@ -161,10 +174,10 @@ jobs:
       # Only the newest cache is ever restored; the one this run started from
       # now only costs storage.
       - name: Delete the cache this run started from
-        if: steps.save.outcome == 'success' && steps.restore.outputs.cache-matched-key != ''
+        if: steps.save.outcome == 'success' && (steps.restore.outputs.cache-matched-key || steps.restore-retry.outputs.cache-matched-key) != ''
         continue-on-error: true
         uses: WarpBuilds/cache@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
         with:
           path: ${{ env.SISO_CACHE }}
-          key: ${{ steps.restore.outputs.cache-matched-key }}
+          key: ${{ steps.restore.outputs.cache-matched-key || steps.restore-retry.outputs.cache-matched-key }}
           delete-cache: true
