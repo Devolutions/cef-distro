@@ -56,7 +56,7 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
   `-f macos=false`.
 - `publish`: create one release when every requested target succeeds.
 - `runners`: where to build (`scripts/runners.ps1`).
-  - `github_free` (default): the GitHub free tier's hosted runners
+  - `github_free`: the GitHub free tier's hosted runners
     (`ubuntu-24.04`, `windows-2025`, `macos-26`).
   - `github_large`: the Devolutions org's larger GitHub-hosted runners that
     RDM uses (`ubuntu-latest-16-cores`, `windows-latest-16-cores`,
@@ -69,7 +69,7 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
     too. Both macOS targets build on WarpBuild's Apple Silicon
     `warp-macos-26-arm64-12x` (12 vCPU, 28 GB) whatever the size, since the
     6x has too little disk for a CEF tree.
-  - `warpbuild_balanced`: the arm64 Linux and Windows targets on the 32x
+  - `warpbuild_balanced` (default): the arm64 Linux and Windows targets on the 32x
     runners and the x64 ones on the 16x, macOS on the 12x. Cross-compiling
     arm64 also builds an x64 copy of much of Chromium for the build's own
     tools, so arm64 takes longest; for CEF 156.0.31 a clean six-target build

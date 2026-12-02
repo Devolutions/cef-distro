@@ -31,7 +31,7 @@ on:
           x64 on 16 vCPUs)
         type: choice
         options: [github_free, github_large, warpbuild_8x, warpbuild_16x, warpbuild_32x, warpbuild_balanced]
-        default: github_free
+        default: warpbuild_balanced
       publish:
         description: Publish a prerelease when every requested target succeeds
         type: boolean
@@ -75,7 +75,7 @@ jobs:
           MACOS: ${{ inputs.macos }}
           X64: ${{ inputs.x64 }}
           ARM64: ${{ inputs.arm64 }}
-          RUNNERS: ${{ inputs.runners || 'github_free' }}
+          RUNNERS: ${{ inputs.runners || 'warpbuild_balanced' }}
           STAGE_MINUTES: ${{ inputs.stage-minutes }}
         run: |
           $targets = ./scripts/targets.ps1 -Linux $env:LINUX -Windows $env:WINDOWS -MacOS $env:MACOS -X64 $env:X64 -Arm64 $env:ARM64
