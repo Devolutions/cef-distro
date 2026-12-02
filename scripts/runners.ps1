@@ -12,7 +12,10 @@
 # with Visual Studio 2022, matching the hosted windows-2025; warp-windows-latest
 # is Server 2022); the arm64 targets cross-compile there too. Both macOS targets build on WarpBuild's Apple Silicon
 # warp-macos-26-arm64-12x (12 vCPU, 28 GB) whatever the size, since its 6x has
-# too little disk for a CEF tree. WarpBuild jobs are not held to six hours, so a
+# too little disk for a CEF tree. warpbuild_balanced builds the arm64 Linux and
+# Windows targets, which compile a second, x64 copy of much of Chromium for the
+# build's own tools, on 32x and the x64 ones on 16x, so they all finish about
+# when macos-x64 does on the 12x. WarpBuild jobs are not held to six hours, so a
 # stage builds 600 minutes by default and most targets finish in one.
 [CmdletBinding()]
 param(
@@ -23,14 +26,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-if ($Runners -cnotmatch '^(github_free|github_large|warpbuild_(8|16|32)x)$') { throw "Unsupported runners: $Runners" }
-$size = $Matches[2]
+if ($Runners -cnotmatch '^(github_free|github_large|warpbuild_((8|16|32)x|balanced))$') { throw "Unsupported runners: $Runners" }
+$warpSize = $Matches[2]
 if ($StageMinutes -ne '' -and $StageMinutes -notmatch '^[1-9][0-9]{0,3}$') { throw "Invalid stage minutes: $StageMinutes" }
 
 $plan = [ordered]@{}
 foreach ($target in @(ConvertFrom-Json -InputObject $Targets)) {
-    $os = $target.Split('-')[0]
-    $label = if ($size) {
+    $os, $arch = $target.Split('-')
+    $size = if ($warpSize -ceq 'balanced') { if ($arch -eq 'arm64') { '32' } else { '16' } } else { $warpSize -replace 'x$' }
+    $label = if ($warpSize) {
         @{ linux = "warp-ubuntu-latest-x64-${size}x"; windows = "warp-windows-2025-x64-${size}x"; macos = 'warp-macos-26-arm64-12x' }[$os]
     }
     if ($label) {

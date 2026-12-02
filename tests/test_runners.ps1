@@ -33,8 +33,17 @@ Assert-Target $small 'macos-x64' '{"group":"warpbuild","labels":"warp-macos-26-a
 Assert-Equal (& $script -Runners warpbuild_32x -Targets '["linux-x64"]' | ConvertFrom-Json).'linux-x64'.runner `
     '{"group":"warpbuild","labels":"warp-ubuntu-latest-x64-32x"}'
 
+$balanced = & $script -Runners warpbuild_balanced -Targets $all | ConvertFrom-Json
+Assert-Target $balanced 'linux-x64' '{"group":"warpbuild","labels":"warp-ubuntu-latest-x64-16x"}' '600' '690' 'false'
+Assert-Target $balanced 'linux-arm64' '{"group":"warpbuild","labels":"warp-ubuntu-latest-x64-32x"}' '600' '690' 'false'
+Assert-Target $balanced 'windows-x64' '{"group":"warpbuild","labels":"warp-windows-2025-x64-16x"}' '600' '690' 'false'
+Assert-Target $balanced 'windows-arm64' '{"group":"warpbuild","labels":"warp-windows-2025-x64-32x"}' '600' '690' 'false'
+Assert-Target $balanced 'macos-x64' '{"group":"warpbuild","labels":"warp-macos-26-arm64-12x"}' '600' '690' 'false'
+Assert-Target $balanced 'macos-arm64' '{"group":"warpbuild","labels":"warp-macos-26-arm64-12x"}' '600' '690' 'false'
+
 foreach ($case in @(
         @{ Runners = 'warpbuild_4x'; Minutes = ''; Expected = 'Unsupported runners: warpbuild_4x' },
+        @{ Runners = 'warpbuild_balancedx'; Minutes = ''; Expected = 'Unsupported runners: warpbuild_balancedx' },
         @{ Runners = 'github_free'; Minutes = '0'; Expected = 'Invalid stage minutes: 0' })) {
     try { & $script -Runners $case.Runners -Targets '["linux-x64"]' -StageMinutes $case.Minutes; throw 'no error' } catch {
         if ($_.Exception.Message -ne $case.Expected) { throw "Expected '$($case.Expected)', got '$($_.Exception.Message)'" }

@@ -25,11 +25,12 @@ on:
       runners:
         description: >-
           Runners to build on: github_free (GitHub free tier hosted runners),
-          github_large (the org's larger GitHub-hosted runners), or the warpbuild
+          github_large (the org's larger GitHub-hosted runners), the warpbuild
           runner group's 8, 16 or 32 vCPU runners for Linux and Windows (macOS on
-          its 12 vCPU Apple Silicon runner)
+          its 12 vCPU Apple Silicon runner), or warpbuild_balanced (arm64 on 32,
+          x64 on 16 vCPUs)
         type: choice
-        options: [github_free, github_large, warpbuild_8x, warpbuild_16x, warpbuild_32x]
+        options: [github_free, github_large, warpbuild_8x, warpbuild_16x, warpbuild_32x, warpbuild_balanced]
         default: github_free
       publish:
         description: Publish a prerelease when every requested target succeeds

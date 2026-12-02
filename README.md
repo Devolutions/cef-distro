@@ -68,9 +68,18 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
     2022, matching the hosted `windows-2025`); the arm64 targets cross-compile there
     too. Both macOS targets build on WarpBuild's Apple Silicon
     `warp-macos-26-arm64-12x` (12 vCPU, 28 GB) whatever the size, since the
-    6x has too little disk for a CEF tree. Saved trees record their absolute
-    path and resume only at that path, so a seed saved on other runners whose
-    tree path differs falls back to a fresh sync.
+    6x has too little disk for a CEF tree.
+  - `warpbuild_balanced`: the arm64 Linux and Windows targets on the 32x
+    runners and the x64 ones on the 16x, macOS on the 12x. Cross-compiling
+    arm64 also builds an x64 copy of much of Chromium for the build's own
+    tools, so arm64 takes longest; for CEF 156.0.31 a clean six-target build
+    took 3 h 29 min and $73 on `warpbuild_16x`, and this layout brings it to
+    about 2 h 36 min (macos-x64's time) for about $77: the same wall time as
+    all 32x ($80) for less.
+
+  Saved trees record their absolute path and resume only at that path, so a
+  seed saved on other runners whose tree path differs falls back to a fresh
+  sync.
 - `stage-minutes`: build time per stage; empty (the default) for 280 on
   GitHub-hosted runners and 600 on WarpBuild, whose jobs are not held to six hours,
   so most targets finish in one stage (lower only to test resumption). A
