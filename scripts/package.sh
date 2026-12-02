@@ -3,8 +3,10 @@
 # CEF --minimal archive is imported with the pinned cef-rs exporter, and the
 # resulting CEF_PATH directory (Release and Resources flattened, archive.json
 # written) is checked and packed as cef-<upstream version>-<target>.tar.gz.
-# The candidate's SPDX SBOM is published beside it as
-# cef-<upstream version>-<target>.spdx.json, naming the package and its SHA-256.
+# The candidate's SPDX SBOM is finished by scripts/sbom.py and published beside
+# it as cef-<upstream version>-<target>.spdx.json, naming the package and its
+# SHA-256. Each manifest-<target>.json gains the package, its SBOM and the
+# status "verified"; SHA256SUMS lists every package, SBOM and manifest.
 #
 # Usage: package.sh <verified> <targets json> <cef-rs checkout> <output> <epoch>
 #   verified: publish.ps1 output (candidate archives, manifest-<target>.json
@@ -20,7 +22,8 @@ targets=$2
 cef_rs=$(cd "$3" && pwd)
 output=$4
 epoch=$5
-pins="$(cd "$(dirname "$0")/.." && pwd)/pins.json"
+scripts=$(cd "$(dirname "$0")" && pwd)
+pins="$scripts/../pins.json"
 version=$(jq -er .cef_version "$pins")
 exporter=$(jq -er .cef_rs_commit "$pins")
 upstream=${version%%+*}
@@ -66,18 +69,21 @@ for target in $(echo "$targets" | jq -r '.[]'); do
     -C "$work" -cf - "$name" | gzip -9n > "$output/$name.tar.gz"
   sha256=$(sha256sum "$output/$name.tar.gz" | cut -d' ' -f1)
   # The SBOM describes the package, so it records the package file and checksum.
-  jq --arg file "$name.tar.gz" --arg sha256 "$sha256" \
-    '.documentDescribes[0] as $id | .packages |= map(if .SPDXID == $id
-      then . + {packageFileName: $file, checksums: [{algorithm: "SHA256", checksumValue: $sha256}]}
-      else . end)' "$verified/sbom-$target.spdx.json" > "$output/$name.spdx.json"
+  python3 "$scripts/sbom.py" finish --input "$verified/sbom-$target.spdx.json" \
+    --output "$output/$name.spdx.json" --package-file "$name.tar.gz" --sha256 "$sha256"
   sbom_sha256=$(sha256sum "$output/$name.spdx.json" | cut -d' ' -f1)
+  # The candidate manifest's top-level fields describe what the build made: the
+  # CEF distribution, and the SBOM before finishing, kept only as a checksum
+  # since it is not published.
   jq --arg name "$name.tar.gz" --arg sha256 "$sha256" --arg exporter "$exporter" \
     --arg sbom "$name.spdx.json" --arg sbom_sha256 "$sbom_sha256" \
-    '. + {package: {name: $name, sha256: $sha256, cef_rs_commit: $exporter,
-      sbom: $sbom, sbom_sha256: $sbom_sha256}}' \
+    '. + {status: "verified", candidate_sbom_sha256: .sbom_sha256,
+      package: {name: $name, sha256: $sha256, cef_rs_commit: $exporter, sbom: $sbom, sbom_sha256: $sbom_sha256}}
+      | del(.sbom, .sbom_sha256)' \
     "$manifest" > "$output/manifest-$target.json"
   echo "$sha256  $name.tar.gz" >> "$output/SHA256SUMS"
   echo "$sbom_sha256  $name.spdx.json" >> "$output/SHA256SUMS"
+  echo "$(sha256sum "$output/manifest-$target.json" | cut -d' ' -f1)  manifest-$target.json" >> "$output/SHA256SUMS"
   echo "$target: $name.tar.gz ($(du -h "$output/$name.tar.gz" | cut -f1)) from $(basename "$archive")"
   rm -rf -- "$dir"
 done

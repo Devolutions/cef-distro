@@ -112,6 +112,9 @@ jobs:
     permissions:
       contents: write
       actions: read
+      # Build provenance attestations for the published packages.
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
     with:
       runs: '[${{ github.run_id }}]'

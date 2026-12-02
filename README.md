@@ -204,7 +204,13 @@ Each release contains, per target, `cef-<upstream version>-<target>.tar.gz`,
 `manifest-<target>.json` (upstream pins, repository commit, patch identities,
 the SHA-256 of the CEF distribution it came from and of the package), the
 package's SBOM `cef-<upstream version>-<target>.spdx.json` and a combined
-`SHA256SUMS`.
+`SHA256SUMS` of every package, SBOM and manifest. A released manifest has the
+status `verified`; its `package` entry names the package and its SBOM. Every
+released file has a GitHub build provenance attestation:
+
+```sh
+gh attestation verify cef-156.0.31-linux-x64.tar.gz -R Devolutions/cef-distro
+```
 
 Each package is a ready cef-rs `CEF_PATH`: the unmodified CEF `--minimal`
 distribution as imported by `export-cef-dir` from pinned
@@ -238,18 +244,37 @@ with `scripts/sbom.ps1`. It uses Chromium's own `tools/licenses/licenses.py`,
 the tool behind `about:credits` and Chromium's SPDX license files, to find the
 third-party directories the shipped GN target depends on (`//cef:libcef`, or
 `//cef:cef_framework` on macOS) and to read their `README.chromium` metadata.
-`scripts/sbom.py` then writes one package per dependency with its version (or
-revision), URL, declared license (comma-separated licenses in
-`README.chromium` all apply, so they are joined with `AND`; names outside the
-SPDX list become a `LicenseRef` carrying the license file text), CPE and, for
-Rust crates, a `pkg:cargo` purl. The document describes the release package
-(its file name and SHA-256 are filled in when it is packed), which contains
-CEF, Chromium (with the `cpe:2.3:a:google:chrome` CPE that Chromium
-advisories use) and the third-party packages; this repository's patches are
-recorded as applied to CEF and Chromium. The scan follows build-time
-dependencies too, so it lists some tools that are only used to build the
-library. **Probe SBOM** (`probe-sbom.yml`) writes the SBOM of a saved tree
-without building.
+`scripts/sbom.py` then writes one package per dependency with:
+
+- its version, or its revision. A `DEPS` placeholder is resolved to the
+  revision gclient checked out, and the checkout's repository (Chromium's fork
+  for ffmpeg) replaces the README's URL; other placeholders are left out.
+- its declared license. Comma-separated licenses in `README.chromium` all
+  apply, so they are joined with `AND`; deprecated SPDX identifiers become
+  their current expressions (`GPL-2.0-with-autoconf-exception` is
+  `GPL-2.0-only WITH Autoconf-exception-2.0`), and names outside the SPDX list
+  become a `LicenseRef` carrying the license file text.
+- its CPE 2.3, from the README's `CPEPrefix` (CPE 2.2 prefixes are converted),
+  only with a version: a CPE without one would match every vulnerability of
+  the product.
+- a package URL: `pkg:cargo` for Rust crates, `pkg:github` for GitHub
+  repositories, and `pkg:generic` with the repository as `vcs_url` for other
+  git repositories at a known revision.
+
+The document describes the release package, which contains CEF, Chromium (with
+the `cpe:2.3:a:google:chrome` CPE that Chromium advisories use) and the
+third-party packages; this repository's patches are recorded as applied to CEF
+and Chromium. The repository's owner is the document's creator organization
+and the supplier of the package and the patches; the CEF and Chromium authors
+supply theirs. The scan follows build-time dependencies too, so it lists some
+tools that are only used to build the library.
+
+When a release is packed, `sbom.py finish` applies the same rules to each
+candidate's SBOM, so candidates built before a rule changed get it, and
+records the package's file name and SHA-256. The release then validates every
+SBOM with the SPDX project's [spdx-tools](https://github.com/spdx/tools-python)
+and does not publish an invalid one. **Probe SBOM** (`probe-sbom.yml`) writes
+the SBOM of a saved tree without building.
 
 ## Updates
 

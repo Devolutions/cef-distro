@@ -5,22 +5,71 @@ Chromium's own tools/licenses/licenses.py finds the third-party directories the
 shipped GN target depends on and parses their README.chromium metadata, the
 same discovery as its `license_file --gn-target` command. Its SPDX writer
 records only names and license texts, so this script writes the document
-itself and adds each dependency's version, URL, declared license and CPE.
+itself and adds each dependency's version, URL, declared license, CPE and
+package URL.
 
 Usage: sbom.py --src <chromium/src> --out-dir <out/Release_GN_x64>
            --gn-target //cef:libcef --target linux-x64 --pins pins.json
            --revision <commit> --repository <owner/name> --created <time>
            --output <file>
+       sbom.py finish --input <candidate SBOM> --output <file>
+           --package-file <name.tar.gz> --sha256 <package checksum>
+       sbom.py validate <file>...
+
+`finish` turns a candidate's SBOM into the published one: it records the
+package file and its checksum, and applies the same identifier, license and
+supplier rules as a new build, so candidates built before a rule changed are
+published with it. `validate` checks documents with the SPDX project's
+spdx-tools.
 """
 import argparse
 import json
 import os
 import re
+import subprocess
 import sys
+from urllib.parse import quote, unquote
 
 # README.chromium fields that licenses.py does not parse by default.
 EXTRA_FIELDS = ['Version', 'Revision', 'CPEPrefix']
-UNKNOWN_VALUES = {'', 'n/a', 'na', 'none', 'unknown', 'latest', 'main', 'master', 'head', 'trunk', 'see below'}
+# Placeholders README.chromium files use instead of a version or revision.
+# "DEPS" means the revision Chromium's DEPS file pins.
+UNKNOWN_VALUES = {'', 'n/a', 'na', 'none', 'unknown', 'latest', 'main', 'master', 'head', 'trunk', 'see below',
+                  'deps', 'git', 'tot'}
+# Deprecated SPDX license identifiers, which validators reject or misread, and
+# the expressions that replace them on the SPDX license list.
+DEPRECATED_LICENSES = {
+    'agpl-1.0': 'AGPL-1.0-only',
+    'agpl-3.0': 'AGPL-3.0-only',
+    'bzip2-1.0.5': 'bzip2-1.0.6',
+    'ecos-2.0': 'GPL-2.0-or-later WITH eCos-exception-2.0',
+    'gfdl-1.1': 'GFDL-1.1-only',
+    'gfdl-1.2': 'GFDL-1.2-only',
+    'gfdl-1.3': 'GFDL-1.3-only',
+    'gpl-1.0': 'GPL-1.0-only',
+    'gpl-1.0+': 'GPL-1.0-or-later',
+    'gpl-2.0': 'GPL-2.0-only',
+    'gpl-2.0+': 'GPL-2.0-or-later',
+    'gpl-2.0-with-autoconf-exception': 'GPL-2.0-only WITH Autoconf-exception-2.0',
+    'gpl-2.0-with-bison-exception': 'GPL-2.0-or-later WITH Bison-exception-2.2',
+    'gpl-2.0-with-classpath-exception': 'GPL-2.0-only WITH Classpath-exception-2.0',
+    'gpl-2.0-with-font-exception': 'GPL-2.0-only WITH Font-exception-2.0',
+    'gpl-2.0-with-gcc-exception': 'GPL-2.0-only WITH GCC-exception-2.0',
+    'gpl-3.0': 'GPL-3.0-only',
+    'gpl-3.0+': 'GPL-3.0-or-later',
+    'gpl-3.0-with-autoconf-exception': 'GPL-3.0-only WITH Autoconf-exception-3.0',
+    'gpl-3.0-with-gcc-exception': 'GPL-3.0-only WITH GCC-exception-3.1',
+    'lgpl-2.0': 'LGPL-2.0-only',
+    'lgpl-2.0+': 'LGPL-2.0-or-later',
+    'lgpl-2.1': 'LGPL-2.1-only',
+    'lgpl-2.1+': 'LGPL-2.1-or-later',
+    'lgpl-3.0': 'LGPL-3.0-only',
+    'lgpl-3.0+': 'LGPL-3.0-or-later',
+    'standardml-nj': 'SMLNJ',
+    'wxwindows': 'GPL-2.0-or-later WITH WxWindows-exception-3.1',
+}
+CEF_SUPPLIER = 'Organization: Chromium Embedded Framework Authors'
+CHROMIUM_SUPPLIER = 'Organization: The Chromium Authors'
 
 
 def spdx_id(value):
@@ -29,7 +78,9 @@ def spdx_id(value):
 
 def known(value):
     value = (value or '').strip()
-    return value if value.lower() not in UNKNOWN_VALUES else None
+    if value.lower() in UNKNOWN_VALUES or re.match(r'(?i)git\b', value):
+        return None
+    return value
 
 
 def download_location(url):
@@ -39,27 +90,123 @@ def download_location(url):
     return 'NOASSERTION'
 
 
+def cpe23_value(value):
+    """Escapes one CPE 2.3 formatted-string component."""
+    return re.sub(r'([^A-Za-z0-9._-])', r'\\\1', value)
+
+
 def cpe_ref(prefix, version):
-    """Returns an SPDX external reference for a README.chromium CPEPrefix,
-    completing it with the version when the prefix has none."""
+    """Returns a CPE 2.3 SPDX external reference for a README.chromium
+    CPEPrefix (CPE 2.3 or 2.2 form), completing it with the version when the
+    prefix has none. Scanners match CPE 2.3, so 2.2 prefixes are converted.
+    A CPE without a version would match every vulnerability of the product,
+    so there is none without one."""
     prefix = (prefix or '').strip()
     version = version if version and re.fullmatch(r'[A-Za-z0-9._+~-]+', version) else None
     if prefix.startswith('cpe:2.3:'):
-        parts = prefix.split(':')
-        if len(parts) < 5:
-            return None
-        if len(parts) == 5 and version:
-            parts.append(version)
-        parts += ['*'] * (13 - len(parts))
-        return {'referenceCategory': 'SECURITY', 'referenceType': 'cpe23Type', 'referenceLocator': ':'.join(parts[:13])}
-    if prefix.startswith('cpe:/'):
-        parts = prefix[5:].split(':')
-        if len(parts) < 3:
-            return None
-        if len(parts) == 3 and version:
-            parts.append(version)
-        return {'referenceCategory': 'SECURITY', 'referenceType': 'cpe22Type', 'referenceLocator': 'cpe:/' + ':'.join(parts)}
+        parts = re.split(r'(?<!\\):', prefix[len('cpe:2.3:'):])
+    elif prefix.startswith('cpe:/'):
+        parts = [cpe23_value(unquote(part)) for part in prefix[len('cpe:/'):].split(':')]
+    else:
+        return None
+    if len(parts) < 3 or not all(parts[:3]) or len(parts) > 11:
+        return None
+    if len(parts) == 3 and version:
+        parts.append(cpe23_value(version))
+    if len(parts) < 4 or not known(parts[3]) or parts[3] in ('*', '-'):
+        return None
+    parts = [part or '*' for part in parts] + ['*'] * (11 - len(parts))
+    return {'referenceCategory': 'SECURITY', 'referenceType': 'cpe23Type',
+            'referenceLocator': 'cpe:2.3:' + ':'.join(parts)}
+
+
+def cpe22_to_23(locator):
+    reference = cpe_ref(locator, None)
+    return reference['referenceLocator'] if reference else None
+
+
+def purl(location, name, version, revision, directory):
+    """Returns a package URL for a third-party package: pkg:cargo for vendored
+    crates, pkg:github for GitHub repositories, and pkg:generic with the
+    repository as vcs_url for other git repositories at a known revision."""
+    if re.fullmatch(r'(?:.*/)?third_party/rust/[^/]+/v[^/]+', directory or '') and version:
+        return f'pkg:cargo/{name}@{quote(version, safe="")}'
+    github = re.match(r'https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)', location)
+    ref = revision or version
+    if github and ref:
+        owner, repository = github.group(1).lower(), re.sub(r'\.git$', '', github.group(2)).lower()
+        return f'pkg:github/{owner}/{repository}@{quote(ref, safe="")}'
+    git = re.fullmatch(r'(https?://[^\s?#]+?)/?', location)
+    if git and revision and ('googlesource.com/' in location or location.endswith('.git')):
+        url = git.group(1)
+        base = re.sub(r'\.git$', '', url.rsplit('/', 1)[-1]).lower()
+        if re.fullmatch(r'[a-z0-9._-]+', base):
+            return f"pkg:generic/{base}@{revision}?vcs_url={quote(f'git+{url}@{revision}', safe='')}"
     return None
+
+
+def normalize_license(expression):
+    """Replaces deprecated SPDX identifiers in an AND list of licenses."""
+    if not expression or expression == 'NOASSERTION':
+        return expression
+    terms = [DEPRECATED_LICENSES.get(term.lower(), term) for term in expression.split(' AND ')]
+    return ' AND '.join(dict.fromkeys(terms))
+
+
+def repository_owner(document):
+    match = re.match(r'https://github\.com/([^/]+)/', document.get('documentNamespace', ''))
+    return match.group(1) if match else None
+
+
+def finish(document):
+    """Applies the identifier, license and supplier rules to a document in
+    place. Running it again changes nothing, so it can finish candidates whose
+    SBOM an older sbom.py wrote."""
+    owner = repository_owner(document)
+    creators = document['creationInfo']['creators']
+    if owner and f'Organization: {owner}' not in creators:
+        creators.insert(0, f'Organization: {owner}')
+    root = document['documentDescribes'][0]
+    suppliers = {'SPDXRef-Package-cef': CEF_SUPPLIER, 'SPDXRef-Package-chromium': CHROMIUM_SUPPLIER}
+    if owner:
+        suppliers[root] = suppliers['SPDXRef-Package-cef-distro-patches'] = f'Organization: {owner}'
+    for package in document['packages']:
+        if package['SPDXID'] in suppliers:
+            package.setdefault('supplier', suppliers[package['SPDXID']])
+        package['licenseDeclared'] = normalize_license(package.get('licenseDeclared'))
+        comment = package.get('comment', '')
+        directory = re.match(r'From (\S+)', comment)
+        if not directory:
+            continue
+        revision = re.search(r' at revision ([0-9a-f]{7,40})\b', comment)
+        revision = revision.group(1) if revision else None
+        version = package.get('versionInfo')
+        if version and not known(version):
+            del package['versionInfo']
+            version = None
+        if version and re.fullmatch(r'[0-9a-f]{40}', version):
+            revision, version = version, None
+        if revision and 'versionInfo' not in package:
+            package['versionInfo'] = revision
+        refs = []
+        for ref in package.get('externalRefs', []):
+            if ref['referenceType'] in ('cpe22Type', 'cpe23Type'):
+                # Converts 2.2 and drops a CPE whose version is a placeholder.
+                converted = cpe22_to_23(ref['referenceLocator'])
+                if not converted:
+                    continue
+                ref = dict(ref, referenceType='cpe23Type', referenceLocator=converted)
+            refs.append(ref)
+        if not any(ref['referenceType'] == 'purl' for ref in refs):
+            locator = purl(package.get('downloadLocation', ''), package['name'], version, revision, directory.group(1))
+            if locator:
+                refs.append({'referenceCategory': 'PACKAGE-MANAGER', 'referenceType': 'purl',
+                             'referenceLocator': locator})
+        if refs:
+            package['externalRefs'] = refs
+        else:
+            package.pop('externalRefs', None)
+    return document
 
 
 class Document:
@@ -92,6 +239,9 @@ class Document:
         terms = []
         for token in (t.strip() for t in (value or '').split(',')):
             if not token:
+                continue
+            if token.lower() in DEPRECATED_LICENSES:
+                terms.append(DEPRECATED_LICENSES[token.lower()])
                 continue
             if not token.startswith('LicenseRef-') and re.fullmatch(r'[A-Za-z0-9.+-]+', token) and is_spdx(token):
                 terms.append(token)
@@ -137,7 +287,7 @@ class Document:
     def relate(self, element, kind, related):
         self.relationships.append({'spdxElementId': element, 'relationshipType': kind, 'relatedSpdxElement': related})
 
-    def to_json(self):
+    def to_dict(self):
         content = dict(self.content)
         content['documentDescribes'] = [self.packages[0]['SPDXID']]
         content['packages'] = self.packages
@@ -147,7 +297,11 @@ class Document:
         ] + self.relationships
         if self.licenses:
             content['hasExtractedLicensingInfos'] = list(self.licenses.values())
-        return json.dumps(content, indent=2, ensure_ascii=False) + '\n'
+        return content
+
+
+def to_json(document):
+    return json.dumps(document, indent=2, ensure_ascii=False) + '\n'
 
 
 def build_document(dependencies, pins, target, revision, repository, created, is_spdx):
@@ -190,11 +344,6 @@ def build_document(dependencies, pins, target, revision, repository, created, is
         directory = metadata['dir'].replace(os.sep, '/')
         version = known(metadata.get('Version'))
         revision_value = known(metadata.get('Revision'))
-        refs = [cpe_ref(metadata.get('CPEPrefix'), version)]
-        crate = re.fullmatch(r'(?:.*/)?third_party/rust/[^/]+/v[^/]+', directory)
-        if crate and version:
-            refs.append({'referenceCategory': 'PACKAGE-MANAGER', 'referenceType': 'purl',
-                         'referenceLocator': f"pkg:cargo/{metadata['Name']}@{version}"})
 
         def license_text(files=metadata.get('License File') or []):
             texts = []
@@ -213,9 +362,29 @@ def build_document(dependencies, pins, target, revision, repository, created, is
         package = document.add_package(
             f'SPDXRef-Package-{directory}', metadata['Name'], version=version or revision_value,
             location=download_location(metadata.get('URL')),
-            homepage=None, license_declared=declared, refs=refs, comment=comment)
+            homepage=None, license_declared=declared,
+            refs=[cpe_ref(metadata.get('CPEPrefix'), version)], comment=comment)
         document.relate(distribution, 'CONTAINS', package)
-    return document.to_json()
+    return to_json(finish(document.to_dict()))
+
+
+def checkout(src, directory):
+    """The repository and commit of a dependency gclient checked out from
+    Chromium's DEPS, which its README.chromium records only as "DEPS". The
+    repository can be Chromium's fork (ffmpeg's is), so it replaces the
+    README's upstream URL."""
+    for path in (os.path.join(src, directory), os.path.join(src, directory, 'src')):
+        if not os.path.exists(os.path.join(path, '.git')):
+            continue
+
+        def git(*args, path=path):
+            result = subprocess.run(['git', '-C', path, *args], capture_output=True, text=True, check=False)
+            return result.stdout.strip() if result.returncode == 0 else ''
+
+        revision, url = git('rev-parse', 'HEAD'), git('config', '--get', 'remote.origin.url')
+        if re.fullmatch(r'[0-9a-f]{40}', revision) and re.fullmatch(r'https://[^\s]+', url):
+            return revision, url
+    return None
 
 
 def discover(src, out_dir, gn_target):
@@ -241,6 +410,10 @@ def discover(src, out_dir, gn_target):
             if metadata.get('Shipped') == licenses.NO:
                 continue
             metadata['dir'] = directory
+            if not known(metadata.get('Version')) and not known(metadata.get('Revision')):
+                found = checkout(src, directory)
+                if found:
+                    metadata['Revision'], metadata['URL'] = found
             dependencies.append(metadata)
     allowlist = licenses.depot_tools_allowlist
 
@@ -250,7 +423,55 @@ def discover(src, out_dir, gn_target):
     return dependencies, problems, is_spdx
 
 
+def summary(document):
+    packages = document['packages']
+    return (f"{len(packages)} packages, "
+            f"{sum('versionInfo' in p for p in packages)} with a version, "
+            f"{sum(any(r['referenceType'] == 'cpe23Type' for r in p.get('externalRefs', [])) for p in packages)} with a CPE, "
+            f"{sum(any(r['referenceType'] == 'purl' for r in p.get('externalRefs', [])) for p in packages)} with a purl")
+
+
+def finish_main(argv):
+    parser = argparse.ArgumentParser(prog='sbom.py finish')
+    for name in ('input', 'output', 'package-file', 'sha256'):
+        parser.add_argument(f'--{name}', required=True)
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r'[0-9a-f]{64}', args.sha256):
+        parser.error('--sha256 must be a SHA-256 checksum')
+    with open(args.input, encoding='utf-8') as f:
+        document = finish(json.load(f))
+    root = document['documentDescribes'][0]
+    for package in document['packages']:
+        if package['SPDXID'] == root:
+            package['packageFileName'] = args.package_file
+            package['checksums'] = [{'algorithm': 'SHA256', 'checksumValue': args.sha256}]
+    with open(args.output, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(to_json(document))
+    print(f'Wrote {args.output}: {summary(document)}')
+
+
+def validate_main(paths):
+    """Fails if spdx-tools finds any problem in one of the documents."""
+    from spdx_tools.spdx.parser.parse_anything import parse_file  # pylint: disable=import-outside-toplevel
+    from spdx_tools.spdx.validation.document_validator import (  # pylint: disable=import-outside-toplevel
+        validate_full_spdx_document)
+
+    failed = False
+    for path in paths:
+        messages = validate_full_spdx_document(parse_file(path))
+        for message in messages:
+            print(f'{path}: {message.validation_message}')
+        failed |= bool(messages)
+        if not messages:
+            print(f'{path}: valid')
+    sys.exit(1 if failed else 0)
+
+
 def main():
+    if sys.argv[1:2] == ['finish']:
+        return finish_main(sys.argv[2:])
+    if sys.argv[1:2] == ['validate']:
+        return validate_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     for name in ('src', 'out-dir', 'gn-target', 'target', 'pins', 'revision', 'repository', 'created', 'output'):
         parser.add_argument(f'--{name}', required=True)
@@ -264,11 +485,8 @@ def main():
     document = build_document(dependencies, pins, args.target, args.revision, args.repository, args.created, is_spdx)
     with open(args.output, 'w', encoding='utf-8', newline='\n') as f:
         f.write(document)
-    content = json.loads(document)
-    print(f"Wrote {args.output}: {len(content['packages'])} packages, "
-          f"{sum('versionInfo' in p for p in content['packages'])} with a version, "
-          f"{sum(any(r['referenceCategory'] == 'SECURITY' for r in p.get('externalRefs', [])) for p in content['packages'])} with a CPE, "
-          f'{len(problems)} metadata problems skipped')
+    print(f'Wrote {args.output}: {summary(json.loads(document))}, {len(problems)} metadata problems skipped')
+    return None
 
 
 if __name__ == '__main__':

@@ -24,7 +24,10 @@ jobs:
           pwsh -File tests/test_runners.ps1
           pwsh -File tests/test_prune_seeds.ps1
           pwsh -File tests/test_upstream.ps1
-          python3 tests/test_sbom.py
+          # spdx-tools lets the SBOM tests validate a document as SPDX.
+          python3 -m venv "$RUNNER_TEMP/spdx"
+          "$RUNNER_TEMP/spdx/bin/pip" install --quiet spdx-tools==0.8.5
+          "$RUNNER_TEMP/spdx/bin/python" tests/test_sbom.py
       - name: Hosted runner capacity
         run: |
           df -h .
@@ -136,8 +139,16 @@ jobs:
           tar -C "$work/src" -cjf "$work/verified/$name.tar.bz2" "$name"
           jq -n --arg archive "$name.tar.bz2" '{platform: "linux", architecture: "x64", archive: $archive}' \
             > "$work/verified/manifest-linux-x64.json"
-          jq -n '{spdxVersion: "SPDX-2.3", documentDescribes: ["SPDXRef-Package-a"],
-            packages: [{SPDXID: "SPDXRef-Package-a"}, {SPDXID: "SPDXRef-Package-b"}]}' \
+          jq -n '{spdxVersion: "SPDX-2.3", dataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT", name: "synthetic",
+            documentNamespace: "https://github.com/owner/cef-distro/spdx/synthetic",
+            creationInfo: {created: "2026-01-01T00:00:00Z", creators: ["Tool: check"]},
+            documentDescribes: ["SPDXRef-Package-a"],
+            packages: ([{SPDXID: "SPDXRef-Package-a"}, {SPDXID: "SPDXRef-Package-b"}] | map(. + {name: .SPDXID,
+              downloadLocation: "NOASSERTION", filesAnalyzed: false, licenseConcluded: "NOASSERTION",
+              licenseDeclared: "NOASSERTION", copyrightText: "NOASSERTION"})),
+            relationships: [
+              {spdxElementId: "SPDXRef-DOCUMENT", relationshipType: "DESCRIBES", relatedSpdxElement: "SPDXRef-Package-a"},
+              {spdxElementId: "SPDXRef-Package-a", relationshipType: "CONTAINS", relatedSpdxElement: "SPDXRef-Package-b"}]}' \
             > "$work/verified/sbom-linux-x64.spdx.json"
           bash scripts/package.sh "$work/verified" '["linux-x64"]' cef-rs "$work/release" 1700000000
           package="cef-$(jq -r '.cef_version | split("+")[0]' pins.json)-linux-x64"
@@ -153,7 +164,14 @@ jobs:
           jq -e --arg file "$package.tar.gz" --arg sha256 "$sha256" '.packages[0].packageFileName == $file and
             .packages[0].checksums == [{algorithm: "SHA256", checksumValue: $sha256}] and (.packages[1] | has("checksums") | not)' \
             "$work/release/$package.spdx.json"
-          jq -e --arg sbom "$package.spdx.json" '.package.sbom == $sbom' "$work/release/manifest-linux-x64.json"
+          jq -e --arg sbom "$package.spdx.json" '.package.sbom == $sbom and .status == "verified" and
+            (has("sbom") | not)' "$work/release/manifest-linux-x64.json"
+          grep -q ' manifest-linux-x64\.json$' "$work/release/SHA256SUMS"
+          # The finished SBOM is valid SPDX and names its supplier.
+          python3 -m venv "$RUNNER_TEMP/spdx"
+          "$RUNNER_TEMP/spdx/bin/pip" install --quiet spdx-tools==0.8.5
+          "$RUNNER_TEMP/spdx/bin/python" scripts/sbom.py validate "$work/release/$package.spdx.json"
+          jq -e '.packages[0].supplier == "Organization: owner"' "$work/release/$package.spdx.json"
           # Packing the same candidate again gives the same bytes.
           bash scripts/package.sh "$work/verified" '["linux-x64"]' cef-rs "$work/again" 1700000000
           cmp "$work/release/$package.tar.gz" "$work/again/$package.tar.gz"
