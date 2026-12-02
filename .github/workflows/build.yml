@@ -173,10 +173,13 @@ jobs:
           fi
 
       # A seed that fails to download, restore or update falls back to a fresh sync.
+      # A seed downloads in minutes; a stalled download falls back to a sync
+      # instead of holding the job until it times out.
       - name: Download the seed
         id: download
         if: steps.seed.outputs.run
         continue-on-error: true
+        timeout-minutes: 30
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: seed-${{ matrix.target }}
