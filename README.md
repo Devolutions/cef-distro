@@ -9,9 +9,8 @@ distributions; nothing here depends on a particular consumer.
 CI verifies patch identity, pinned checkouts and the patched `libcef` exports.
 Before publishing, it also loads each library on a native runner and checks
 the disabled-clipboard getters without initializing CEF. **It does not run
-IronRDP's native tests.** Only the upstream IronRDP custom build on macOS
-ARM64 has been validated at runtime; run those tests (`e2e.py`, `clipboard.py`,
-`devices.py`, `shutdown.py`) before relying on any other platform.
+IronRDP's tests.** IronRDP runs its browser suites against a release in its
+own CI (Windows x64); other platforms are not validated at runtime.
 
 ## Pins and provenance
 
@@ -65,8 +64,9 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
   - `github`: the Devolutions org's larger GitHub-hosted runners that RDM uses
     (`ubuntu-latest-16-cores`, `windows-latest-16-cores`, `macos-26-xlarge`),
     billed per minute.
-- `incremental`: update the previous build's finished tree in place instead of
-  syncing from scratch (default on; see below).
+- `incremental`: update the newest seed in place instead of syncing from
+  scratch (default on; see below). Every finished build saves its tree as the
+  next seed either way.
 
 Each target builds in one job, which times out after six hours, the most a
 GitHub-hosted job can run; on either set of runners a target finishes well
@@ -90,8 +90,8 @@ incremental). The release runs only when every target succeeds.
    `manifest.json` and `sbom.spdx.json` are uploaded as `candidate-<target>`
    (kept 14 days).
 4. **Seed**: the job then saves the finished tree as a `seed-<target>` artifact
-   (kept 30 days) for the next build, unless less than an hour of job time is
-   left. Trees are saved as split tar+zstd parts that preserve nanosecond
+   (kept 30 days) for the next build, incremental or not, unless less than an
+   hour of job time is left. Trees are saved as split tar+zstd parts that preserve nanosecond
    mtimes (`scripts/tree.ps1`; on Windows it streams with .NET
    `TarWriter`/`TarReader` because the system bsdtar crashes on Chromium
    trees), with each part's SHA-256 in `tree.sha256`; saving decodes the

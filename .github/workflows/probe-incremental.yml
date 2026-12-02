@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The same absolute tree path as the build, so ninja state stays valid.
+          # The build's paths; restoring a tree moves to the path it was built at.
           case "$RUNNER_OS" in
             Linux) tree=/home/runner/cefb; parts=/mnt/cef-parts ;;
             macOS) tree=/Users/runner/cefb; parts=/Users/runner/cef-parts ;;
@@ -70,7 +70,7 @@ jobs:
         shell: pwsh
         run: |
           Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
-          Add-MpPreference -ExclusionPath 'D:\' -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionPath 'C:\cefb', 'D:\' -ErrorAction SilentlyContinue
           git config --global core.autocrlf false
           git config --global core.filemode false
           git config --global core.longpaths true
@@ -92,6 +92,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Ninja state is only valid at the path the tree was built at, which
+          # differs between runners (WarpBuild Windows builds on C:).
+          if [ -f "$CEF_PARTS/in/tree-path.txt" ]; then
+            CEF_TREE=$(tr -d '\r\n' < "$CEF_PARTS/in/tree-path.txt")
+            echo "CEF_TREE=$CEF_TREE" >> "$GITHUB_ENV"
+          fi
           pwsh -NoProfile -File scripts/tree.ps1 -Mode unpack -Parts "$CEF_PARTS/in" -Directory "$CEF_TREE"
           rm -rf "$CEF_PARTS/in"
           df -h "$CEF_TREE"

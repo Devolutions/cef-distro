@@ -35,7 +35,7 @@ on:
         type: boolean
         default: true
       incremental:
-        description: Update the previous build's finished tree in place instead of syncing from scratch
+        description: Update the newest seed (a previous build's finished tree) in place instead of syncing from scratch; every finished build saves its tree as the next seed
         type: boolean
         default: true
 permissions:
@@ -255,11 +255,11 @@ jobs:
           compression-level: 0
 
       # The next build updates this finished tree in place and rebuilds only what
-      # changed (a fifth to a third of the build for a Chromium patch release). A
-      # seed that fails to save costs that build a fresh sync, not this one.
+      # changed (a fifth to a third of the build for a Chromium patch release),
+      # whether or not this build was incremental. A seed that fails to save
+      # costs that build a fresh sync, not this one.
       - name: Save finished tree as the next build's seed
         id: save-seed
-        if: env.INCREMENTAL == 'true'
         continue-on-error: true
         shell: bash
         run: |
