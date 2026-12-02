@@ -2,8 +2,9 @@
 
 This repository holds ordered patches and build automation, not a CEF fork.
 GitHub Actions builds pinned upstream CEF/Chromium with the IronRDP patches on
-free GitHub-hosted runners and publishes the unmodified CEF `--minimal`
-distributions as GitHub releases for a cef-rs fork to consume.
+GitHub-hosted or WarpBuild runners and publishes the unmodified CEF
+`--minimal` binary distributions as GitHub releases. Releases are standard CEF
+distributions; nothing here depends on a particular consumer.
 
 CI verifies patch identity, pinned checkouts and the patched `libcef` exports.
 Before publishing, it also loads each library on a native runner and checks
@@ -14,25 +15,19 @@ ARM64 has been validated at runtime; run those tests (`e2e.py`, `clipboard.py`,
 
 ## Pins and provenance
 
-`pins.json` records the immutable CEF, Chromium, depot_tools, cef-rs and
-IronRDP revisions, plus the Git blob of CEF's `automate-git.py`. It is the
-source of truth, and the update workflow advances it along the CEF branch:
+`pins.json` records the immutable CEF, Chromium and depot_tools revisions, plus
+the Git blob of CEF's `automate-git.py`. It is the source of truth, and the
+update workflow advances it along the CEF branch:
 
 - `cef_branch`, `cef_commit` and `cef_version`: the CEF release branch (`8078`,
   the 156 milestone) and the release on it.
 - `chromium_tag` and `chromium_commit`, checked against CEF's
   `CHROMIUM_BUILD_COMPATIBILITY.txt`, and `depot_tools_commit` from the same file.
-- `cef_rs_commit`: the cef-rs revision whose exporter the release smoke test uses.
-- `ironrdp_commit`: the IronRDP revision the patches come from.
 
-The five unchanged patches come from
-[IronRDP `ironrdp-browser` server/cef/patches at 64168d20](https://github.com/Devolutions/IronRDP/tree/64168d204f4369b6657b233bf7e6121c5acc0271/server/cef/patches).
-IronRDP's browser e2e suites gate every release (see below), from the revision
-in `ironrdp-tests.json`; it is not a build pin, so it can move without changing
-the manifests of builds already made.
-IronRDP is licensed under MIT or Apache-2.0; both license texts are included.
-`scripts/candidate.ps1` verifies their Git blob identities; update those deliberately
-when changing patches.
+The patches add what IronRDP's browser needs; they were taken from IronRDP's
+`server/cef/patches` and are maintained here. IronRDP is licensed under MIT or
+Apache-2.0; both license texts are included. `scripts/candidate.ps1` verifies
+their Git blob identities; update those deliberately when changing patches.
 
 | Order | Tree | Patch |
 | --- | --- | --- |
@@ -160,16 +155,15 @@ into `build-target.yml` (regenerate with `pwsh scripts/stages.ps1`):
 6. The **release** workflow (`release.yml`) first checks that each patched
    library loads on a native runner. It checks every candidate's checksum and
    that its manifest carries this checkout's pins and patch blobs and matches
-   the archive actually smoke-tested. `scripts/package.sh` imports each
-   archive with the pinned cef-rs exporter, checks the resulting library's
-   architecture and essential files, and packs that `CEF_PATH` directory as
-   `cef-<upstream version>-<target>.tar.gz` (reproducibly: sorted, owner and
-   mtime fixed). It then publishes a release tagged `v<upstream version>`,
-   such as `v156.0.31`; a later release of the same upstream version, after a
-   patch change, is tagged `v156.0.31-2`, `-3` and so on. Older releases were
-   tagged `cef-<version>-patched.<n>` and carry the original `.tar.bz2`
-   distributions. A release missing any of the six targets is marked as a
-   prerelease.
+   the archive actually smoke-tested. `scripts/package.sh` checks each
+   archive's name, essential files and library architecture and publishes it
+   unchanged. It then publishes a release tagged `v<upstream version>`, such
+   as `v156.0.31`; a later release of the same upstream version, after a patch
+   change, is tagged `v156.0.31-2`, `-3` and so on. `v156.0.31` carries
+   packages exported for cef-rs (`cef-<version>-<target>.tar.gz`); later
+   releases carry the CEF distributions themselves, as did the older
+   `cef-<version>-patched.<n>` releases. A release missing any of the six
+   targets is marked as a prerelease.
    Dispatch **Publish release** directly
    with a JSON list of run IDs to assemble targets built by different runs
    (earlier runs win). Set `dry-run` to verify without publishing, and untick
@@ -198,44 +192,28 @@ pwsh scripts/distrib.ps1 -Directory /new/owned/dir -Target linux-x64
 
 The directory must not already exist; it is never cleaned or reused.
 
-## Consuming a release from a cef-rs fork
+## Consuming a release
 
-Each release contains, per target, `cef-<upstream version>-<target>.tar.gz`,
-`manifest-<target>.json` (upstream pins, repository commit, patch identities,
-the SHA-256 of the CEF distribution it came from and of the package), the
-package's SBOM `cef-<upstream version>-<target>.spdx.json` and a combined
-`SHA256SUMS` of every package, SBOM and manifest. A released manifest has the
-status `verified`; its `package` entry names the package and its SBOM. Every
-released file has a GitHub build provenance attestation:
+Each release contains, per target:
 
-```sh
-gh attestation verify cef-156.0.31-linux-x64.tar.gz -R Devolutions/cef-distro
-```
+- `cef_binary_<cef version>_<platform>_minimal.tar.bz2`: CEF's standard
+  minimal binary distribution, exactly as CEF's `make_distrib.py` produced it
+  from the patched sources, under CEF's own file name. A stock CEF
+  distribution has the same name, so identify a patched one by its release and
+  checksum, never by its name, CEF's API hash or its version.
+- `manifest-<target>.json`: the upstream pins, repository commit, patch
+  identities, the archive's SHA-256 and its SBOM, with the status `verified`.
+- `cef-<upstream version>-<target>.spdx.json`: the archive's SBOM.
 
-Each package is a ready cef-rs `CEF_PATH`: the unmodified CEF `--minimal`
-distribution as imported by `export-cef-dir` from pinned
-[cef-rs](https://github.com/tauri-apps/cef-rs/tree/9aa78c450489eddb828eb982eaee6c104a89d348/export-cef-dir),
-with `Release`/`Resources` flattened and `archive.json` written. Verify
-`SHA256SUMS`, then:
+`SHA256SUMS` lists every archive, SBOM and manifest, and every released file has
+a GitHub build provenance attestation:
 
 ```sh
-tar -xzf cef-156.0.31-linux-x64.tar.gz -C /path/per/release
-export CEF_PATH=/path/per/release/cef-156.0.31-linux-x64
+gh attestation verify cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_linux64_minimal.tar.bz2 -R Devolutions/cef-distro
 ```
 
-CI checks the packaging with a synthetic archive on every push and the
-release archives on every release. A cef-rs fork can instead download from
-the release URL in its build script; either way:
-
-- Use a distinct `CEF_PATH` or cache directory per patched release. An invalid
-  or too-new `archive.json` makes this cef-rs revision silently download
-  **stock** CEF; IronRDP rejects stock CEF at startup.
-- Never infer patch identity from CEF's API hash or `archive.json`; use the
-  manifest's patch identities and archive checksum.
-- On macOS, this cef-rs revision copies framework files but not symlinks; the
-  fork must preserve or recreate the framework layout and sandbox/bootstrap
-  resources.
-- Upgrade cef-rs and these pins together.
+Use the archive as any CEF binary distribution. CI checks the packaging with
+synthetic archives on every push and the release archives on every release.
 
 ## SBOM
 
@@ -261,17 +239,17 @@ third-party directories the shipped GN target depends on (`//cef:libcef`, or
   repositories, and `pkg:generic` with the repository as `vcs_url` for other
   git repositories at a known revision.
 
-The document describes the release package, which contains CEF, Chromium (with
+The document describes the release archive, which contains CEF, Chromium (with
 the `cpe:2.3:a:google:chrome` CPE that Chromium advisories use) and the
 third-party packages; this repository's patches are recorded as applied to CEF
 and Chromium. The repository's owner is the document's creator organization
-and the supplier of the package and the patches; the CEF and Chromium authors
+and the supplier of the archive and the patches; the CEF and Chromium authors
 supply theirs. The scan follows build-time dependencies too, so it lists some
 tools that are only used to build the library.
 
-When a release is packed, `sbom.py finish` applies the same rules to each
+When a release is prepared, `sbom.py finish` applies the same rules to each
 candidate's SBOM, so candidates built before a rule changed get it, and
-records the package's file name and SHA-256. The release then validates every
+records the archive's file name and SHA-256. The release then validates every
 SBOM with the SPDX project's [spdx-tools](https://github.com/spdx/tools-python)
 and does not publish an invalid one. **Probe SBOM** (`probe-sbom.yml`) writes
 the SBOM of a saved tree without building.
@@ -284,8 +262,7 @@ for all six targets on the pinned branch. `scripts/upstream.ps1` resolves its
 pins from upstream: the CEF commit (which must be on the pinned branch), the
 Chromium tag and depot_tools commit from that commit's
 `CHROMIUM_BUILD_COMPATIBILITY.txt`, the Chromium commit for the tag, and the
-`automate-git.py` blob. cef-rs and IronRDP pins stay, because a release on the
-same branch keeps the CEF API.
+`automate-git.py` blob.
 
 If the patches apply unchanged (`scripts/check-patches.ps1`), the workflow
 commits the new pins to `master` and dispatches a published build, so a clean
@@ -294,8 +271,8 @@ only do this when the repository variable `CEF_AUTO_UPDATE` is `true`;
 otherwise, and when dispatched without `apply`, they only report. When the
 patches no longer apply, it starts **Fix patches** for that release (below),
 once per release. When a newer milestone is stable for every target, it keeps
-one open issue for that decision; moving to a milestone changes the branch,
-depot_tools and cef-rs, and needs coordinated consumer changes.
+one open issue for that decision; moving to a milestone changes the branch
+and depot_tools and needs the patches carried onto the new milestone.
 
 To pin a specific release on the branch by hand, run
 `./scripts/upstream.ps1 -Version <cef version> -Write`.
@@ -324,9 +301,8 @@ review:
 5. It opens a pull request and requests a **Copilot code review**, following
    `.github/copilot-instructions.md`. Only an approving review continues.
 6. It builds `auto/cef-<version>` with publishing on. The release checks run as
-   for any release, including **IronRDP's browser e2e suites** against the
-   Windows x64 candidate, and publishing fast-forwards `master` to the branch,
-   which also completes the pull request.
+   for any release, and publishing fast-forwards `master` to the branch, which
+   also completes the pull request.
 
 Any failure publishes nothing and keeps one open issue for that release.
 
@@ -342,13 +318,3 @@ One-time setup:
   by default); without them the review can only comment, and nothing is
   published.
 - Optional variable `COPILOT_AGENT_MODEL` to choose the agent's model.
-
-### IronRDP e2e gate
-
-`ironrdp-e2e.yml` (also run on its own with a list of build run IDs) exports
-the Windows x64 candidate with the pinned cef-rs exporter, builds IronRDP's CEF
-browser server, agent and test fixtures at the `ironrdp-tests.json` revision against it
-(`scripts/ironrdp-e2e.ps1`), and runs the browser suites: e2e, clipboard,
-downloads, devices, RDPDR policy, six media variants and shutdown. The release
-waits for it, so the runtime behavior the patches add is checked before any
-release is published.

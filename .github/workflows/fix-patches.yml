@@ -131,7 +131,7 @@ jobs:
               sed 's/^/> /' "$RUNNER_TEMP/copilot-notes.md"
             fi
             echo
-            echo "When Copilot's review approves, the branch is built and checked like any release (patch blobs, native smoke tests, IronRDP e2e) and published, which fast-forwards master to it."
+            echo "When Copilot's review approves, the branch is built and checked like any release (patch blobs, patched exports, native smoke tests) and published, which fast-forwards master to it."
           } > body.md
           echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           url=$(GH_TOKEN="$COPILOT_TOKEN" gh pr create --base master --head "$BRANCH" \

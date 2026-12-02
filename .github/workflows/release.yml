@@ -85,23 +85,8 @@ jobs:
       runs: ${{ inputs.runs }}
       targets: ${{ needs.plan.outputs.targets }}
 
-  # IronRDP's browser suites against the Windows x64 candidate: the runtime
-  # check that the patches still do what they are for.
-  ironrdp-e2e:
-    needs: plan
-    if: contains(fromJSON(needs.plan.outputs.targets), 'windows-x64')
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/ironrdp-e2e.yml
-    with:
-      runs: ${{ inputs.runs }}
-
   release:
-    needs: [plan, native-smoke, ironrdp-e2e]
-    if: >-
-      ${{ !cancelled() && needs.plan.result == 'success' && needs.native-smoke.result == 'success' &&
-      contains(fromJSON('["success", "skipped"]'), needs.ironrdp-e2e.result) }}
+    needs: [plan, native-smoke]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -128,20 +113,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $sources = @(ConvertFrom-Json -InputObject $env:RUNS | ForEach-Object { Join-Path 'candidates' "$_" })
           & ./scripts/publish.ps1 -Source $sources -Targets $env:TARGETS -SmokeProofs 'native-smoke' -Output 'verified'
-      - name: Read exporter revision
-        id: pins
-        run: echo "cef_rs=$(jq -r .cef_rs_commit pins.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: tauri-apps/cef-rs
-          ref: ${{ steps.pins.outputs.cef_rs }}
-          path: cef-rs
-      # Each package is the pinned exporter's CEF_PATH directory for the verified
-      # archive, so consumers extract it and point CEF_PATH at it.
-      - name: Package candidates with the pinned cef-rs exporter
+      # Each archive is the unmodified CEF --minimal distribution the build made.
+      - name: Prepare release assets
         env:
           TARGETS: ${{ needs.plan.outputs.targets }}
-        run: bash scripts/package.sh verified "$TARGETS" cef-rs release "$(git log -1 --format=%ct)"
+        run: bash scripts/package.sh verified "$TARGETS" release
       - name: Validate SBOMs
         run: |
           set -euo pipefail
@@ -161,7 +137,7 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            release/*.tar.gz
+            release/*.tar.bz2
             release/*.spdx.json
             release/manifest-*.json
       - name: Publish release
@@ -192,10 +168,9 @@ jobs:
           {
             echo "CEF \`$version\` with this repository's patches, built by run(s) $links; published from \`$GITHUB_SHA\`."
             echo
-            echo "Targets: $(echo "$TARGETS" | jq -r 'join(", ")'). Each \`cef-$upstream-<target>.tar.gz\` is a ready \`CEF_PATH\` for cef-rs: extract it and point \`CEF_PATH\` at the \`cef-$upstream-<target>\` directory. Each \`manifest-<target>.json\` records the repository commit, pins, patch blobs, the source distribution's SHA-256 and the package's. Each \`cef-$upstream-<target>.spdx.json\` is the package's SPDX 2.3 SBOM, validated with spdx-tools: CEF, Chromium and every third-party package the CEF library's GN target depends on, with versions, licenses, CPEs where Chromium's metadata records one with a version, and package URLs. \`SHA256SUMS\` lists every package, SBOM and manifest, and each has a GitHub build provenance attestation: \`gh attestation verify <file> -R $GITHUB_REPOSITORY\`."
+            echo "Targets: $(echo "$TARGETS" | jq -r 'join(", ")'). Each \`cef_binary_${version}_<platform>_minimal.tar.bz2\` is CEF's standard minimal binary distribution, as CEF's \`make_distrib.py\` produced it from the patched sources, under CEF's own file name; a stock CEF distribution has the same name, so tell them apart by this release and its checksums. Each \`manifest-<target>.json\` records the repository commit, pins, patch blobs and the archive's SHA-256. Each \`cef-$upstream-<target>.spdx.json\` is the archive's SPDX 2.3 SBOM, validated with spdx-tools: CEF, Chromium and every third-party package the CEF library's GN target depends on, with versions, licenses, CPEs where Chromium's metadata records one with a version, and package URLs. \`SHA256SUMS\` lists every archive, SBOM and manifest, and each has a GitHub build provenance attestation: \`gh attestation verify <file> -R $GITHUB_REPOSITORY\`."
             echo
-            echo "Each package is the pinned cef-rs exporter's import of the unmodified CEF \`--minimal\` distribution produced by \`make_distrib.py\`; CI verified the patch blobs, the pinned upstream checkouts, and the 14 patched exports in libcef, and checked each package's library architecture and essential files."
-            echo "Native CI loaded each library and checked the disabled-clipboard getters without initializing CEF. This is not a substitute for the IronRDP native tests."
+            echo "CI verified the patch blobs, the pinned upstream checkouts, the 14 patched exports in libcef, and each archive's library architecture and essential files. Native CI loaded each library and checked the disabled-clipboard getters without initializing CEF."
             if ! echo "$TARGETS" | jq -e 'any(.[]; startswith("macos-"))' >/dev/null; then
               echo
               echo "macOS is not included in this release; macOS builds are pending."

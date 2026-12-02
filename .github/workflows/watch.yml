@@ -88,5 +88,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          printf '%s\n' "CEF $MAJOR has a stable release for every target. Moving to it changes the pinned branch, depot_tools and the cef-rs revision, so it needs an explicit decision and coordinated consumer changes; this workflow keeps following the pinned branch until then." > body.md
+          printf '%s\n' "CEF $MAJOR has a stable release for every target. Moving to it changes the pinned branch and depot_tools and needs the patches rebased onto a new milestone, so it needs an explicit decision; this workflow keeps following the pinned branch until then." > body.md
           ./scripts/issue.sh "CEF $MAJOR is stable" body.md

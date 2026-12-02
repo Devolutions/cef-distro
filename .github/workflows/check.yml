@@ -66,113 +66,85 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/test_windows_tree.ps1
-  exporter-smoke:
+  package-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: tauri-apps/cef-rs
-          ref: 9aa78c450489eddb828eb982eaee6c104a89d348
-          path: cef-rs
-      - name: Exercise pinned exporter with a synthetic CEF archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/cef-export-smoke"
-          name='cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal'
-          root="$work/$name"
-          mkdir -p "$root"/{Release,Resources,cmake,include,libcef_dll}
-          printf 'library' > "$root/Release/libcef.so"
-          printf 'sandbox' > "$root/Release/chrome-sandbox"
-          printf 'resource' > "$root/Resources/test.pak"
-          touch "$root/CMakeLists.txt" "$root/CREDITS.html"
-          tar -C "$work" -cjf "$work/$name.tar.bz2" "$name"
-          cargo run --manifest-path cef-rs/Cargo.toml -p export-cef-dir -- \
-            --archive "$work/$name.tar.bz2" --target x86_64-unknown-linux-gnu "$work/output"
-          test "$(cat "$work/output/libcef.so")" = library
-          test "$(cat "$work/output/chrome-sandbox")" = sandbox
-          test "$(cat "$work/output/test.pak")" = resource
-          ARCHIVE_JSON="$work/output/archive.json" ARCHIVE_NAME="$name.tar.bz2" pwsh -NoProfile -Command \
-            '$p = Get-Content -Raw -LiteralPath $env:ARCHIVE_JSON | ConvertFrom-Json; if ($p.type -cne "minimal" -or $p.name -cne $env:ARCHIVE_NAME -or $p.sha1.Length -ne 40) { throw "Invalid exporter archive metadata" }'
-      - name: Exercise macOS framework symlink export
-        shell: bash
-        run: |
-          set -euo pipefail
-          for arch in x64 arm64; do
-            case "$arch" in
-              x64) target=x86_64-apple-darwin; cpu=0x01000007; expected=x86_64 ;;
-              arm64) target=aarch64-apple-darwin; cpu=0x0100000c; expected=arm64 ;;
-            esac
-            work="$RUNNER_TEMP/cef-export-macos-$arch"
-            name="cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_macos${arch}_minimal"
-            root="$work/$name"
-            framework="$root/Release/Chromium Embedded Framework.framework"
-            mkdir -p "$framework/Versions/A/Resources" "$root"/{cmake,include,libcef_dll}
-            MACHO_PATH="$framework/Versions/A/Chromium Embedded Framework" MACHO_CPU="$cpu" pwsh -NoProfile -Command \
-              '$words = [uint32[]]@([Convert]::ToUInt32("feedfacf", 16), [Convert]::ToUInt32($env:MACHO_CPU, 16), 0, 6, 0, 0, 0, 0); $bytes = [byte[]]::new(32); [Buffer]::BlockCopy($words, 0, $bytes, 0, 32); [IO.File]::WriteAllBytes($env:MACHO_PATH, $bytes)'
-            ln -s A "$framework/Versions/Current"
-            ln -s 'Versions/Current/Chromium Embedded Framework' "$framework/Chromium Embedded Framework"
-            ln -s Versions/Current/Resources "$framework/Resources"
-            touch "$root/CMakeLists.txt" "$root/CREDITS.html" "$root/include/cef_app.h"
-            tar -C "$work" -cjf "$work/$name.tar.bz2" "$name"
-            cargo run --quiet --manifest-path cef-rs/Cargo.toml -p export-cef-dir -- \
-              --archive "$work/$name.tar.bz2" --target "$target" "$work/output"
-            exported="$work/output/Chromium Embedded Framework.framework"
-            test -L "$exported/Versions/Current"
-            test -L "$exported/Chromium Embedded Framework"
-            file -Lb "$exported/Chromium Embedded Framework" | grep -iE "Mach-O 64-bit.*$expected"
-          done
-      - name: Package a synthetic candidate for release
+      - name: Package synthetic candidates for release
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/cef-package-smoke"
-          name='cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal'
-          root="$work/src/$name"
-          mkdir -p "$root"/{Release,Resources,cmake,include,libcef_dll} "$work/verified"
-          cp /bin/true "$root/Release/libcef.so"
-          printf 'sandbox' > "$root/Release/chrome-sandbox"
-          printf 'icu' > "$root/Resources/icudtl.dat"
-          touch "$root/CMakeLists.txt" "$root/CREDITS.html" "$root/include/cef_app.h"
-          tar -C "$work/src" -cjf "$work/verified/$name.tar.bz2" "$name"
-          jq -n --arg archive "$name.tar.bz2" '{platform: "linux", architecture: "x64", archive: $archive}' \
-            > "$work/verified/manifest-linux-x64.json"
-          jq -n '{spdxVersion: "SPDX-2.3", dataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT", name: "synthetic",
-            documentNamespace: "https://github.com/owner/cef-distro/spdx/synthetic",
-            creationInfo: {created: "2026-01-01T00:00:00Z", creators: ["Tool: check"]},
-            documentDescribes: ["SPDXRef-Package-a"],
-            packages: ([{SPDXID: "SPDXRef-Package-a"}, {SPDXID: "SPDXRef-Package-b"}] | map(. + {name: .SPDXID,
-              downloadLocation: "NOASSERTION", filesAnalyzed: false, licenseConcluded: "NOASSERTION",
-              licenseDeclared: "NOASSERTION", copyrightText: "NOASSERTION"})),
-            relationships: [
-              {spdxElementId: "SPDXRef-DOCUMENT", relationshipType: "DESCRIBES", relatedSpdxElement: "SPDXRef-Package-a"},
-              {spdxElementId: "SPDXRef-Package-a", relationshipType: "CONTAINS", relatedSpdxElement: "SPDXRef-Package-b"}]}' \
-            > "$work/verified/sbom-linux-x64.spdx.json"
-          bash scripts/package.sh "$work/verified" '["linux-x64"]' cef-rs "$work/release" 1700000000
-          package="cef-$(jq -r '.cef_version | split("+")[0]' pins.json)-linux-x64"
+          version=$(jq -r .cef_version pins.json)
+          upstream=${version%%+*}
+          mkdir -p "$work/verified"
+          candidate() {  # candidate <target> <archive root>: archive it with a manifest and an SBOM
+            tar -C "$work/src" -cjf "$work/verified/$2.tar.bz2" "$2"
+            jq -n --arg archive "$2.tar.bz2" --arg sha256 "$(sha256sum "$work/verified/$2.tar.bz2" | cut -d' ' -f1)" \
+              '{status: "draft-unvalidated", archive: $archive, sha256: $sha256, sbom: "sbom.spdx.json", sbom_sha256: ("0" * 64)}' \
+              > "$work/verified/manifest-$1.json"
+            jq -n --arg target "$1" '{spdxVersion: "SPDX-2.3", dataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT",
+              name: $target, documentNamespace: "https://github.com/owner/cef-distro/spdx/\($target)",
+              creationInfo: {created: "2026-01-01T00:00:00Z", creators: ["Tool: check"]},
+              documentDescribes: ["SPDXRef-Package-a"],
+              packages: ([{SPDXID: "SPDXRef-Package-a"}, {SPDXID: "SPDXRef-Package-b"}] | map(. + {name: .SPDXID,
+                downloadLocation: "NOASSERTION", filesAnalyzed: false, licenseConcluded: "NOASSERTION",
+                licenseDeclared: "NOASSERTION", copyrightText: "NOASSERTION"})),
+              relationships: [
+                {spdxElementId: "SPDXRef-DOCUMENT", relationshipType: "DESCRIBES", relatedSpdxElement: "SPDXRef-Package-a"},
+                {spdxElementId: "SPDXRef-Package-a", relationshipType: "CONTAINS", relatedSpdxElement: "SPDXRef-Package-b"}]}' \
+              > "$work/verified/sbom-$1.spdx.json"
+          }
+
+          # Linux x64: a flat distribution whose library is an x86-64 ELF.
+          linux="cef_binary_${version}_linux64_minimal"
+          mkdir -p "$work/src/$linux"/{Release,Resources,include}
+          cp /bin/true "$work/src/$linux/Release/libcef.so"
+          printf 'sandbox' > "$work/src/$linux/Release/chrome-sandbox"
+          printf 'icu' > "$work/src/$linux/Resources/icudtl.dat"
+          touch "$work/src/$linux/CMakeLists.txt" "$work/src/$linux/include/cef_app.h"
+          candidate linux-x64 "$linux"
+          # macOS arm64: a versioned framework reached through symlinks.
+          macos="cef_binary_${version}_macosarm64_minimal"
+          framework="$work/src/$macos/Release/Chromium Embedded Framework.framework"
+          mkdir -p "$framework/Versions/A/Resources" "$work/src/$macos/include"
+          MACHO_PATH="$framework/Versions/A/Chromium Embedded Framework" pwsh -NoProfile -Command \
+            '$words = [uint32[]]@([Convert]::ToUInt32("feedfacf", 16), [Convert]::ToUInt32("0100000c", 16), 0, 6, 0, 0, 0, 0); $bytes = [byte[]]::new(32); [Buffer]::BlockCopy($words, 0, $bytes, 0, 32); [IO.File]::WriteAllBytes($env:MACHO_PATH, $bytes)'
+          printf 'plist' > "$framework/Versions/A/Resources/Info.plist"
+          printf 'icu' > "$framework/Versions/A/Resources/icudtl.dat"
+          ln -s A "$framework/Versions/Current"
+          ln -s 'Versions/Current/Chromium Embedded Framework' "$framework/Chromium Embedded Framework"
+          ln -s Versions/Current/Resources "$framework/Resources"
+          touch "$work/src/$macos/CMakeLists.txt" "$work/src/$macos/include/cef_app.h"
+          candidate macos-arm64 "$macos"
+
+          bash scripts/package.sh "$work/verified" '["linux-x64", "macos-arm64"]' "$work/release"
           (cd "$work/release" && sha256sum --check SHA256SUMS)
-          tar -tzf "$work/release/$package.tar.gz" > "$work/list"
-          for entry in libcef.so chrome-sandbox icudtl.dat archive.json include/cef_app.h CMakeLists.txt; do
-            grep -qx "$package/$entry" "$work/list"
+          test "$(wc -l < "$work/release/SHA256SUMS")" -eq 6
+          for target in linux-x64 macos-arm64; do
+            manifest="$work/release/manifest-$target.json"
+            archive=$(jq -r .archive "$manifest")
+            # The archive is published unchanged under CEF's name.
+            cmp "$work/verified/$archive" "$work/release/$archive"
+            sbom="cef-$upstream-$target.spdx.json"
+            jq -e --arg sbom "$sbom" '.status == "verified" and .sbom == $sbom and .candidate_sbom_sha256 == ("0" * 64)' "$manifest"
+            # The published SBOM names the archive and its checksum, and is valid SPDX.
+            jq -e --arg file "$archive" --arg sha256 "$(jq -r .sha256 "$manifest")" '.packages[0].packageFileName == $file and
+              .packages[0].checksums == [{algorithm: "SHA256", checksumValue: $sha256}] and
+              .packages[0].supplier == "Organization: owner" and (.packages[1] | has("checksums") | not)' \
+              "$work/release/$sbom"
           done
-          jq -e --arg name "$package.tar.gz" '.package.name == $name and (.package.sha256 | length) == 64' \
-            "$work/release/manifest-linux-x64.json"
-          # The published SBOM names the package and its checksum.
-          sha256=$(sha256sum "$work/release/$package.tar.gz" | cut -d' ' -f1)
-          jq -e --arg file "$package.tar.gz" --arg sha256 "$sha256" '.packages[0].packageFileName == $file and
-            .packages[0].checksums == [{algorithm: "SHA256", checksumValue: $sha256}] and (.packages[1] | has("checksums") | not)' \
-            "$work/release/$package.spdx.json"
-          jq -e --arg sbom "$package.spdx.json" '.package.sbom == $sbom and .status == "verified" and
-            (has("sbom") | not)' "$work/release/manifest-linux-x64.json"
-          grep -q ' manifest-linux-x64\.json$' "$work/release/SHA256SUMS"
-          # The finished SBOM is valid SPDX and names its supplier.
           python3 -m venv "$RUNNER_TEMP/spdx"
           "$RUNNER_TEMP/spdx/bin/pip" install --quiet spdx-tools==0.8.5
-          "$RUNNER_TEMP/spdx/bin/python" scripts/sbom.py validate "$work/release/$package.spdx.json"
-          jq -e '.packages[0].supplier == "Organization: owner"' "$work/release/$package.spdx.json"
-          # Packing the same candidate again gives the same bytes.
-          bash scripts/package.sh "$work/verified" '["linux-x64"]' cef-rs "$work/again" 1700000000
-          cmp "$work/release/$package.tar.gz" "$work/again/$package.tar.gz"
-          cmp "$work/release/$package.spdx.json" "$work/again/$package.spdx.json"
+          "$RUNNER_TEMP/spdx/bin/python" scripts/sbom.py validate "$work/release"/*.spdx.json
+          # Packaging the same candidates again gives the same bytes.
+          bash scripts/package.sh "$work/verified" '["linux-x64", "macos-arm64"]' "$work/again"
+          diff -r "$work/release" "$work/again"
+          # A library for another architecture is refused.
+          cp "$work/verified/manifest-linux-x64.json" "$work/verified/manifest-linux-arm64.json"
+          cp "$work/verified/sbom-linux-x64.spdx.json" "$work/verified/sbom-linux-arm64.spdx.json"
+          if bash scripts/package.sh "$work/verified" '["linux-arm64"]' "$work/wrong" 2>/dev/null; then
+            echo 'Packaged a candidate for the wrong target' >&2
+            exit 1
+          fi

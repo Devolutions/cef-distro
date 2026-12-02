@@ -1,31 +1,26 @@
 #!/usr/bin/env bash
-# Turns verified candidates into release packages. Each candidate's unmodified
-# CEF --minimal archive is imported with the pinned cef-rs exporter, and the
-# resulting CEF_PATH directory (Release and Resources flattened, archive.json
-# written) is checked and packed as cef-<upstream version>-<target>.tar.gz.
-# The candidate's SPDX SBOM is finished by scripts/sbom.py and published beside
-# it as cef-<upstream version>-<target>.spdx.json, naming the package and its
-# SHA-256. Each manifest-<target>.json gains the package, its SBOM and the
-# status "verified"; SHA256SUMS lists every package, SBOM and manifest.
+# Turns verified candidates into release assets. Each candidate's archive is
+# the unmodified CEF --minimal binary distribution make_distrib.py produced,
+# published as it is under CEF's own file name; this checks its name, layout
+# and library architecture. The candidate's SPDX SBOM is finished by
+# scripts/sbom.py and published beside it as
+# cef-<upstream version>-<target>.spdx.json, naming the archive and its
+# SHA-256. Each manifest-<target>.json gains its SBOM and the status
+# "verified"; SHA256SUMS lists every archive, SBOM and manifest.
 #
-# Usage: package.sh <verified> <targets json> <cef-rs checkout> <output> <epoch>
+# Usage: package.sh <verified> <targets json> <output>
 #   verified: publish.ps1 output (candidate archives, manifest-<target>.json
 #             and sbom-<target>.spdx.json)
-#   epoch:    file modification time stored in the packages, for reproducibility
 set -euo pipefail
-if [ $# -ne 5 ]; then
-  echo "usage: $0 <verified> <targets json> <cef-rs checkout> <output> <epoch>" >&2
+if [ $# -ne 3 ]; then
+  echo "usage: $0 <verified> <targets json> <output>" >&2
   exit 2
 fi
 verified=$(cd "$1" && pwd)
 targets=$2
-cef_rs=$(cd "$3" && pwd)
-output=$4
-epoch=$5
+output=$3
 scripts=$(cd "$(dirname "$0")" && pwd)
-pins="$scripts/../pins.json"
-version=$(jq -er .cef_version "$pins")
-exporter=$(jq -er .cef_rs_commit "$pins")
+version=$(jq -er .cef_version "$scripts/../pins.json")
 upstream=${version%%+*}
 if [ -e "$output" ]; then echo "Output already exists: $output" >&2; exit 1; fi
 mkdir -p "$output"
@@ -34,56 +29,72 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 for target in $(echo "$targets" | jq -r '.[]'); do
+  framework='Release/Chromium Embedded Framework.framework'
   case "$target" in
-    linux-x64) rust_target=x86_64-unknown-linux-gnu; library=libcef.so; expected='ELF 64-bit.*x86-64' ;;
-    linux-arm64) rust_target=aarch64-unknown-linux-gnu; library=libcef.so; expected='ELF 64-bit.*aarch64' ;;
-    windows-x64) rust_target=x86_64-pc-windows-msvc; library=libcef.dll; expected='PE32\+.*x86-64' ;;
-    windows-arm64) rust_target=aarch64-pc-windows-msvc; library=libcef.dll; expected='PE32\+.*(aarch64|arm64)' ;;
-    macos-x64) rust_target=x86_64-apple-darwin; library='Chromium Embedded Framework.framework/Chromium Embedded Framework'; expected='Mach-O 64-bit.*x86_64' ;;
-    macos-arm64) rust_target=aarch64-apple-darwin; library='Chromium Embedded Framework.framework/Chromium Embedded Framework'; expected='Mach-O 64-bit.*arm64' ;;
+    linux-x64) platform=linux64; library=Release/libcef.so; expected='ELF 64-bit.*x86-64' ;;
+    linux-arm64) platform=linuxarm64; library=Release/libcef.so; expected='ELF 64-bit.*aarch64' ;;
+    windows-x64) platform=windows64; library=Release/libcef.dll; expected='PE32\+.*x86-64' ;;
+    windows-arm64) platform=windowsarm64; library=Release/libcef.dll; expected='PE32\+.*(aarch64|arm64)' ;;
+    macos-x64) platform=macosx64; library="$framework/Chromium Embedded Framework"; expected='Mach-O 64-bit.*x86_64' ;;
+    macos-arm64) platform=macosarm64; library="$framework/Chromium Embedded Framework"; expected='Mach-O 64-bit.*arm64' ;;
     *) echo "Unsupported target: $target" >&2; exit 1 ;;
   esac
   manifest="$verified/manifest-$target.json"
-  archive="$verified/$(jq -er .archive "$manifest")"
-  name="cef-$upstream-$target"
-  dir="$work/$name"
-  cargo run --quiet --manifest-path "$cef_rs/Cargo.toml" -p export-cef-dir -- \
-    --archive "$archive" --target "$rust_target" "$dir"
+  archive_name=$(jq -er .archive "$manifest")
+  archive="$verified/$archive_name"
+  root="cef_binary_${version}_${platform}_minimal"
+  if [ "$archive_name" != "$root.tar.bz2" ]; then
+    echo "$target: expected $root.tar.bz2, got $archive_name" >&2
+    exit 1
+  fi
 
-  # The exported directory is what cef-rs builds against as CEF_PATH.
-  test -f "$dir/$library"
-  file -Lb "$dir/$library" | tee /dev/stderr | grep -iE "$expected" >/dev/null
-  test -f "$dir/include/cef_app.h"
+  # The distribution's essential files (regular files; the macOS framework can
+  # reach them through its Versions symlinks), and a library built for the target.
+  tar -tvjf "$archive" > "$work/list"
+  regular() {  # regular() <path prefix> <path suffix>: the regular files between them
+    awk -v prefix="$root/$1" -v suffix="$2" 'substr($0, 1, 1) == "-" {
+      start = index($0, " " prefix); if (!start) next
+      name = substr($0, start + 1)
+      if (substr(name, length(name) - length(suffix) + 1) == suffix) print name }' "$work/list"
+  }
   case "$target" in
-    linux-*) test -f "$dir/chrome-sandbox"; test -f "$dir/icudtl.dat" ;;
-    windows-*) test -f "$dir/bootstrap.exe"; test -f "$dir/bootstrapc.exe"; test -f "$dir/icudtl.dat" ;;
-    # CEF's distribution ships a flat framework; -f also follows a versioned layout's links.
-    macos-*) test -f "$dir/Chromium Embedded Framework.framework/Resources/Info.plist"
-      test -f "$dir/Chromium Embedded Framework.framework/Resources/icudtl.dat" ;;
+    linux-*) essentials=(Release/chrome-sandbox Resources/icudtl.dat) ;;
+    windows-*) essentials=(Release/bootstrap.exe Release/bootstrapc.exe Resources/icudtl.dat) ;;
+    macos-*) essentials=("$framework/:/Resources/Info.plist" "$framework/:/Resources/icudtl.dat") ;;
   esac
-  sha1=$(sha1sum "$archive" | cut -d' ' -f1)
-  jq -e --arg name "$(basename "$archive")" --arg sha1 "$sha1" \
-    '.type == "minimal" and .name == $name and .sha1 == $sha1' "$dir/archive.json" >/dev/null
+  for entry in include/cef_app.h CMakeLists.txt "${essentials[@]}"; do
+    case "$entry" in *:*) prefix=${entry%%:*} suffix=${entry#*:} ;; *) prefix=$entry suffix='' ;; esac
+    if [ -z "$(regular "$prefix" "$suffix")" ]; then
+      echo "$target: $archive_name has no regular file $root/${entry/:/...}" >&2
+      exit 1
+    fi
+  done
+  mapfile -t binaries < <(regular "$(dirname "$library")/" "/$(basename "$library")")
+  if [ "${#binaries[@]}" -ne 1 ]; then
+    echo "$target: expected one $(basename "$library") in $archive_name, found ${#binaries[@]}" >&2
+    exit 1
+  fi
+  tar -xjf "$archive" -C "$work" "${binaries[0]}"
+  file -b "$work/${binaries[0]}" | tee /dev/stderr | grep -iE "$expected" >/dev/null
+  rm -rf -- "${work:?}/$root"
 
-  tar --sort=name --format=gnu --owner=0 --group=0 --numeric-owner --mtime="@$epoch" \
-    -C "$work" -cf - "$name" | gzip -9n > "$output/$name.tar.gz"
-  sha256=$(sha256sum "$output/$name.tar.gz" | cut -d' ' -f1)
-  # The SBOM describes the package, so it records the package file and checksum.
+  cp -- "$archive" "$output/$archive_name"
+  sha256=$(sha256sum "$output/$archive_name" | cut -d' ' -f1)
+  if [ "$sha256" != "$(jq -er .sha256 "$manifest")" ]; then
+    echo "$target: $archive_name does not match its manifest" >&2
+    exit 1
+  fi
+  # The SBOM describes the archive, so it records its file name and checksum.
+  sbom="cef-$upstream-$target.spdx.json"
   python3 "$scripts/sbom.py" finish --input "$verified/sbom-$target.spdx.json" \
-    --output "$output/$name.spdx.json" --package-file "$name.tar.gz" --sha256 "$sha256"
-  sbom_sha256=$(sha256sum "$output/$name.spdx.json" | cut -d' ' -f1)
-  # The candidate manifest's top-level fields describe what the build made: the
-  # CEF distribution, and the SBOM before finishing, kept only as a checksum
-  # since it is not published.
-  jq --arg name "$name.tar.gz" --arg sha256 "$sha256" --arg exporter "$exporter" \
-    --arg sbom "$name.spdx.json" --arg sbom_sha256 "$sbom_sha256" \
-    '. + {status: "verified", candidate_sbom_sha256: .sbom_sha256,
-      package: {name: $name, sha256: $sha256, cef_rs_commit: $exporter, sbom: $sbom, sbom_sha256: $sbom_sha256}}
-      | del(.sbom, .sbom_sha256)' \
+    --output "$output/$sbom" --package-file "$archive_name" --sha256 "$sha256"
+  sbom_sha256=$(sha256sum "$output/$sbom" | cut -d' ' -f1)
+  # The SBOM before finishing is not published, so it is kept only as a checksum.
+  jq --arg sbom "$sbom" --arg sbom_sha256 "$sbom_sha256" \
+    '. + {status: "verified", candidate_sbom_sha256: .sbom_sha256, sbom: $sbom, sbom_sha256: $sbom_sha256}' \
     "$manifest" > "$output/manifest-$target.json"
-  echo "$sha256  $name.tar.gz" >> "$output/SHA256SUMS"
-  echo "$sbom_sha256  $name.spdx.json" >> "$output/SHA256SUMS"
+  echo "$sha256  $archive_name" >> "$output/SHA256SUMS"
+  echo "$sbom_sha256  $sbom" >> "$output/SHA256SUMS"
   echo "$(sha256sum "$output/manifest-$target.json" | cut -d' ' -f1)  manifest-$target.json" >> "$output/SHA256SUMS"
-  echo "$target: $name.tar.gz ($(du -h "$output/$name.tar.gz" | cut -f1)) from $(basename "$archive")"
-  rm -rf -- "$dir"
+  echo "$target: $archive_name ($(du -h "$output/$archive_name" | cut -f1))"
 done
