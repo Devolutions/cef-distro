@@ -69,8 +69,20 @@ try {
     $expected += 'hook'
     if (($global:CefSyncEvents -join ',') -cne ($expected -join ',') -or
         $env:GN_OUT_CONFIGS -cne 'Release_GN_arm64' -or
-        $env:GN_DEFINES -notlike '*is_official_build=true*') {
+        $env:GN_DEFINES -notlike '*is_official_build=true*' -or
+        $env:GN_DEFINES -notlike '*use_siso=false*' -or $env:GN_DEFINES -like '*use_remoteexec*') {
         throw "Unexpected synchronization sequence: $($global:CefSyncEvents -join ',')"
+    }
+    # A cache-only REAPI backend switches the build to Siso with Chromium's remote steps.
+    . (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts' 'build-env.ps1')
+    $env:CEF_SISO_REAPI_ADDRESS = 'localhost:9092'
+    try {
+        Set-CefBuildEnvironment $build "$platform-x64"
+        if ($env:GN_DEFINES -notlike '*use_siso=true use_remoteexec=true*' -or $env:GN_DEFINES -like '*use_siso=false*') {
+            throw "Unexpected Siso GN_DEFINES: $env:GN_DEFINES"
+        }
+    } finally {
+        Remove-Item Env:CEF_SISO_REAPI_ADDRESS
     }
     Write-Host 'PowerShell synchronization checks passed.'
 } finally {

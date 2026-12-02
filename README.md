@@ -114,6 +114,21 @@ incremental). The release runs only when every target succeeds.
    saved seed and counts what ninja would rebuild). A seed saved on another
    host architecture or tree path, or one that fails to download, restore or
    update, falls back to a fresh sync.
+
+   **Siso cache pilot** (`probe-siso.yml`, Linux only, publishes nothing):
+   instead of resuming a tree, a fresh sync builds with Siso, Chromium's
+   build tool, against a cache-only REAPI backend: bazel-remote, run inside
+   the job and bound to localhost, whose storage persists in the WarpBuild
+   cache (branch-scoped, so only master's runs feed master's builds). Setting
+   `CEF_SISO_REAPI_ADDRESS` adds `use_siso=true use_remoteexec=true` to the
+   GN args, installs `siso/backend.star`, and runs Siso with remote execution
+   off and local results uploaded (`-re_exec_enable=false
+   -re_cache_enable_write`). Each step Chromium's Siso config marks remote is
+   keyed by its full action digest, the command line plus the digest of every
+   input, so a hit gives the same output a clean build would; Clang modules
+   stay on. The job summary counts cache hits (`scripts/siso-metrics.py`) and
+   records the `libcef.so` digest, which must match between a cold and a warm
+   run of the same commit.
 6. The **release** workflow (`release.yml`) first checks that each patched
    library loads on a native runner. It checks every candidate's checksum and
    that its manifest carries this checkout's pins and patch blobs and matches

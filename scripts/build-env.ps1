@@ -12,7 +12,10 @@ function Set-CefBuildEnvironment([string]$Directory, [string]$Target) {
     $env:GN_OUT_CONFIGS = "Release_GN_$arch"
     $env:CEF_ARCHIVE_FORMAT = 'tar.bz2'
     $env:DEPOT_TOOLS_UPDATE = '0'
-    $gn = @('is_official_build=true', 'use_thin_lto=false', 'chrome_pgo_phase=0', 'symbol_level=0', 'use_siso=false')
+    $gn = @('is_official_build=true', 'use_thin_lto=false', 'chrome_pgo_phase=0', 'symbol_level=0')
+    # With a cache-only REAPI backend, Siso reuses earlier results of the steps
+    # Chromium marks remote; see scripts/build.ps1. Otherwise ninja builds.
+    $gn += if ($env:CEF_SISO_REAPI_ADDRESS) { @('use_siso=true', 'use_remoteexec=true') } else { @('use_siso=false') }
     if ($platform -eq 'linux') {
         $gn += 'use_sysroot=true', 'is_cfi=false'
         if ($arch -eq 'arm64') { $env:CEF_INSTALL_SYSROOT = 'arm64' }

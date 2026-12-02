@@ -1,0 +1,170 @@
+name: Probe Siso cache
+# Pilot: builds a Linux target from a fresh sync with Siso against a cache-only
+# REAPI backend (bazel-remote, run inside the job) whose storage persists in the
+# WarpBuild cache between runs. Siso keys each step Chromium marks remote by its
+# full action digest (command line plus the digest of every input); a hit
+# reuses the recorded outputs, a miss runs locally and uploads its result.
+# Remote execution stays off. Nothing is published; the summary records cache
+# hits and the libcef.so digest, which must match between a cold and a warm run
+# of the same commit.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Linux target to build
+        type: choice
+        options: [linux-x64, linux-arm64]
+        default: linux-x64
+      restore:
+        description: Start from the previous run's cache (off for a cold run)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: probe-siso-${{ inputs.target }}
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/master'
+    runs-on:
+      group: warpbuild
+      # As build.yml: arm64 cross-compiles and also builds x64 host tools.
+      labels: ${{ inputs.target == 'linux-arm64' && 'warp-ubuntu-latest-x64-32x' || 'warp-ubuntu-latest-x64-16x' }}
+    timeout-minutes: 360
+    env:
+      TARGET: ${{ inputs.target }}
+      CEF_TREE: /home/runner/cefb
+      SISO_CACHE: /mnt/siso-cache
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Free disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+            /usr/local/lib/node_modules /opt/google
+          sudo docker image prune --all --force >/dev/null || true
+          sudo mkdir -p "$SISO_CACHE"
+          sudo chown "$(id -u):$(id -g)" "$SISO_CACHE"
+          df -h / /mnt
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      # The cache is scoped to this branch (master); other branches cannot
+      # replace what master builds restore.
+      - name: Restore the Siso cache
+        id: restore
+        if: inputs.restore
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.SISO_CACHE }}
+          key: siso-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: siso-${{ inputs.target }}-
+
+      - name: Start the cache server
+        shell: bash
+        env:
+          RESTORED: ${{ steps.restore.outcome == 'success' && steps.restore.outputs.cache-matched-key != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$RESTORED" != true ]; then
+            echo "::notice::Cold run: starting from an empty cache"
+            rm -rf "${SISO_CACHE:?}"/* || true
+          fi
+          du -sh "$SISO_CACHE"
+          server="$RUNNER_TEMP/bazel-remote"
+          curl -fsSL --retry 3 -o "$server" \
+            https://github.com/buchgr/bazel-remote/releases/download/v2.6.4/bazel-remote-2.6.4-linux-amd64
+          echo "6a6b64666c2238ec6b49b7b29f5e41e4149de09417a0028897c9bffe40376876  $server" | sha256sum -c -
+          chmod +x "$server"
+          # Bound to localhost: only this job reaches it, so no TLS or auth.
+          nohup "$server" --dir "$SISO_CACHE" --max_size 100 \
+            --grpc_address localhost:9092 --http_address localhost:9090 \
+            > "$RUNNER_TEMP/bazel-remote.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/bazel-remote.pid"
+          for _ in $(seq 60); do curl -fs localhost:9090/status && break; sleep 1; done
+          curl -fs localhost:9090/status
+          echo "CEF_SISO_REAPI_ADDRESS=localhost:9092" >> "$GITHUB_ENV"
+
+      - name: Sync, patch, and generate build files
+        shell: pwsh
+        run: ./scripts/sync.ps1 -Directory $env:CEF_TREE -Target $env:TARGET
+
+      - name: Build
+        id: build
+        shell: pwsh
+        run: ./scripts/build.ps1 -Directory $env:CEF_TREE -Target $env:TARGET
+
+      - name: Report cache hits and libcef.so digest
+        if: always() && steps.build.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -uo pipefail
+          out="$CEF_TREE/chromium/src/out/Release_GN_${TARGET#linux-}"
+          mkdir -p "$RUNNER_TEMP/probe"
+          {
+            echo "## Siso cache probe: $TARGET"
+            echo
+            echo "- Restored cache: ${{ steps.restore.outputs.cache-matched-key || 'none' }}"
+            echo "- Build: ${{ steps.build.outcome }}"
+            if [ -f "$out/libcef.so" ]; then
+              echo "- libcef.so sha256: \`$(sha256sum "$out/libcef.so" | cut -d' ' -f1)\`"
+            fi
+            echo "- Cache server: \`$(curl -fs localhost:9090/status | tr -d '\n ')\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/probe/summary.md"
+          ls -la "$out" | grep -i siso || true
+          metrics=$(ls "$out"/siso_metrics*.json "$out"/.siso_metrics*.json 2>/dev/null | head -1 || true)
+          if [ -n "$metrics" ]; then
+            cp "$metrics" "$RUNNER_TEMP/probe/"
+            python3 -I scripts/siso-metrics.py "$metrics" | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/probe/summary.md"
+          fi
+          cp "$RUNNER_TEMP/bazel-remote.log" "$RUNNER_TEMP/probe/" || true
+          for f in siso_output siso.INFO siso.WARNING .siso_failed_commands.sh; do
+            [ -e "$out/$f" ] && cp -L "$out/$f" "$RUNNER_TEMP/probe/" || true
+          done
+          tail -5 "$out/siso_output" 2>/dev/null || true
+
+      - name: Upload probe records
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-siso-${{ inputs.target }}
+          path: ${{ runner.temp }}/probe
+          retention-days: 14
+
+      - name: Stop the cache server
+        if: always()
+        shell: bash
+        run: |
+          pid=$(cat "$RUNNER_TEMP/bazel-remote.pid" 2>/dev/null) || exit 0
+          kill "$pid" 2>/dev/null || true
+          for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          du -sh "$SISO_CACHE"
+
+      - name: Save the Siso cache
+        id: save
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 45
+        uses: WarpBuilds/cache/save@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.SISO_CACHE }}
+          key: siso-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Only the newest cache is ever restored; the one this run started from
+      # now only costs storage.
+      - name: Delete the cache this run started from
+        if: steps.save.outcome == 'success' && steps.restore.outputs.cache-matched-key != ''
+        continue-on-error: true
+        uses: WarpBuilds/cache@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.SISO_CACHE }}
+          key: ${{ steps.restore.outputs.cache-matched-key }}
+          delete-cache: true
