@@ -106,13 +106,13 @@ func main() {
 }
 
 // bulk uploads total distinct blobs of kib KiB from 32 workers, in batches of
-// at most 3 MiB, about what a Chromium build's compile uploads look like, and
+// at most 50 blobs and 3 MiB, about what a Chromium build's compile uploads look like, and
 // reports the rate.
 func bulk(kib, total int) {
 	conn, err := grpc.NewClient("localhost:9092", grpc.WithTransportCredentials(insecure.NewCredentials()))
 	must(err)
 	cas := repb.NewContentAddressableStorageClient(conn)
-	perBatch := max(1, 3*1024/kib)
+	perBatch := max(1, min(50, 3*1024/kib))
 	const workers = 32
 	perWorker := total / workers
 	start := time.Now()

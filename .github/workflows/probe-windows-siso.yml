@@ -8,6 +8,11 @@ name: Probe Windows Siso cache
 # (probe/reapi-client).
 on:
   workflow_dispatch:
+    inputs:
+      toolchain:
+        description: Package and install the VS toolchain (about 20 minutes)
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -37,9 +42,11 @@ jobs:
           go version
 
       - name: Install the Windows SDK Chromium needs
+        if: inputs.toolchain
         run: ./scripts/windows-sdk.ps1
 
       - name: Package the installed VS 2026 as a hermetic toolchain
+        if: inputs.toolchain
         id: package
         continue-on-error: true
         run: |
@@ -178,18 +185,26 @@ jobs:
             $cases += @{ Name = 'Dev Drive, verified'; Data = "$env:DEVDRIVE/data-verify"; Verify = $true }
             $cases += @{ Name = 'Dev Drive, unverified'; Data = "$env:DEVDRIVE/data"; Verify = $false }
           }
+          $failed = 0
           foreach ($case in $cases) {
             "=== $($case.Name)"
             Write-Config $case.Data $case.Verify
             $server = Start-Server
-            Invoke-Client write
-            Invoke-Client read
-            Invoke-Client bulk 16 40000
-            Invoke-Client bulk 256 4000
-            Stop-Process -Id $server.Id -Force; $server.WaitForExit(30000) | Out-Null
-            $time = Measure-Command { $server = Start-Server }
-            "Restart took $([math]::Round($time.TotalSeconds, 1)) s"
-            Invoke-Client read
-            Stop-Process -Id $server.Id -Force; $server.WaitForExit(30000) | Out-Null
+            try {
+              Invoke-Client write
+              Invoke-Client read
+              Invoke-Client bulk 16 40000
+              Invoke-Client bulk 256 4000
+              Stop-Process -Id $server.Id -Force; $server.WaitForExit(30000) | Out-Null
+              $time = Measure-Command { $server = Start-Server }
+              "Restart took $([math]::Round($time.TotalSeconds, 1)) s"
+              Invoke-Client read
+            } catch {
+              "FAILED: $_"
+              $failed++
+            } finally {
+              Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue; $server.WaitForExit(30000) | Out-Null
+            }
           }
           Get-ChildItem $dir -Filter *.log | Where-Object Length -gt 0 | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 15 }
+          if ($failed) { throw "$failed NativeLink cases failed" }
