@@ -1,0 +1,195 @@
+name: Probe Windows Siso cache
+# Temporary: answers whether a Siso cache can work on the WarpBuild Windows
+# runner. Chromium only caches clang-cl compiles with a packaged hermetic VS
+# toolchain (build/win_toolchain.json), and bazel-remote has no Windows build,
+# so this packages the image's VS 2026 with depot_tools (keeping only the newest
+# MSVC toolset, as the packager requires) and measures a NativeLink cache
+# server on the system drive and on a Dev Drive with a small REAPI client
+# (probe/reapi-client).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on:
+      group: warpbuild
+      labels: warp-windows-2025-vs2026-x64-16x
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Turn off Defender scanning as builds do
+        run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+
+      - name: Inventory Visual Studio, MSVC toolsets, SDKs and disk
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          & $vswhere -all -prerelease -format text | Select-String 'installationPath|installationVersion|catalog_productLineVersion|displayName'
+          foreach ($component in 'Tools', 'Redist') {
+            Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\$component\MSVC\*" -Directory | ForEach-Object FullName
+          }
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Directory | ForEach-Object Name
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB)}}, @{n='UsedGB';e={[math]::Round($_.Used/1GB)}}
+          go version
+
+      - name: Install the Windows SDK Chromium needs
+        run: ./scripts/windows-sdk.ps1
+
+      - name: Package the installed VS 2026 as a hermetic toolchain
+        id: package
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pins = Get-Content pins.json | ConvertFrom-Json
+          $work = Join-Path $env:RUNNER_TEMP 'wintc'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          git clone --quiet https://chromium.googlesource.com/chromium/tools/depot_tools.git "$work\depot_tools"
+          git -C "$work\depot_tools" checkout --quiet $pins.depot_tools_commit
+          # The packager needs exactly one MSVC toolset and redist; set the older
+          # ones aside (Chromium 156 builds with the newest, VC145) and put them back after.
+          $vs = "$env:ProgramFiles\Microsoft Visual Studio\18\Enterprise"
+          $aside = Join-Path $env:RUNNER_TEMP 'msvc-aside'
+          $moved = @()
+          foreach ($component in 'Tools', 'Redist') {
+            $versions = Get-ChildItem "$vs\VC\$component\MSVC" -Directory -Filter '14.*' |
+              Sort-Object { [version]$_.Name } -Descending
+            "Keeping $component $($versions[0].Name); setting aside: $(($versions | Select-Object -Skip 1).Name -join ', ')"
+            foreach ($old in $versions | Select-Object -Skip 1) {
+              $to = Join-Path $aside $component $old.Name
+              New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+              Move-Item -LiteralPath $old.FullName -Destination $to
+              $moved += [pscustomobject]@{ From = $to; To = $old.FullName }
+            }
+          }
+          try {
+            Push-Location $work
+            $time = Measure-Command {
+              python depot_tools\win_toolchain\package_from_installed.py 2026 -w 10.0.28000.0 | Select-Object -Last 5 | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw "package_from_installed failed: $LASTEXITCODE" }
+            }
+            Pop-Location
+          } finally {
+            foreach ($m in $moved) { Move-Item -LiteralPath $m.From -Destination $m.To }
+          }
+          $zip = Get-ChildItem $work -Filter *.zip | Select-Object -First 1
+          "Packaged $($zip.Name): $([math]::Round($zip.Length/1GB, 2)) GB in $([math]::Round($time.TotalMinutes, 1)) min"
+          "zip=$($zip.FullName)" >> $env:GITHUB_OUTPUT
+          "hash=$($zip.BaseName)" >> $env:GITHUB_OUTPUT
+
+      - name: Install the packaged toolchain as Chromium would
+        if: steps.package.outcome == 'success'
+        continue-on-error: true
+        env:
+          DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL: ${{ runner.temp }}\wintc\
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'wintc'
+          $time = Measure-Command {
+            python "$work\depot_tools\win_toolchain\get_toolchain_if_necessary.py" --output-json "$work\win_toolchain.json" '${{ steps.package.outputs.hash }}' | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "get_toolchain_if_necessary failed: $LASTEXITCODE" }
+          }
+          "Installed in $([math]::Round($time.TotalMinutes, 1)) min"
+          Get-Content "$work\win_toolchain.json"
+          $root = Join-Path "$work\depot_tools\win_toolchain\vs_files" '${{ steps.package.outputs.hash }}'
+          $files = Get-ChildItem $root -Recurse -File
+          "vs_files: $($files.Count) files, $([math]::Round(($files | Measure-Object Length -Sum).Sum/1GB, 2)) GB"
+          Get-ChildItem "$root\VC\Tools\MSVC", "$root\VC\redist\MSVC" -Directory | ForEach-Object FullName
+          Get-ChildItem "$root\VC\Tools\MSVC\*\bin\Hostx64\x64" -Filter cl.exe | ForEach-Object { "$($_.FullName) $($_.VersionInfo.FileVersion)" }
+
+      - name: Create a Dev Drive
+        id: devdrive
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vhd = Join-Path $env:RUNNER_TEMP 'devdrive.vhdx'
+          @"
+          create vdisk file="$vhd" maximum=61440 type=expandable
+          select vdisk file="$vhd"
+          attach vdisk
+          create partition primary
+          assign letter=R
+          "@ | Set-Content "$env:RUNNER_TEMP\diskpart.txt"
+          diskpart /s "$env:RUNNER_TEMP\diskpart.txt" | Out-Host
+          Format-Volume -DriveLetter R -DevDrive -Confirm:$false -Force | Out-Host
+          fsutil devdrv query R: | Out-Host
+          "root=R:/nativelink" >> $env:GITHUB_OUTPUT
+
+      - name: Measure NativeLink as a cache-only REAPI server
+        env:
+          GOTOOLCHAIN: auto
+          DEVDRIVE: ${{ steps.devdrive.outputs.root }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'nativelink'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zip = "$dir\nativelink.zip"
+          Invoke-WebRequest https://github.com/TraceMachina/nativelink/releases/download/v1.9.0/nativelink-1.9.0-x86_64-pc-windows-msvc.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'FB5195AC324A668DD2CD47D3E15AD15B87D6E158E67471A13B616414FD38448D') { throw 'NativeLink checksum mismatch' }
+          Expand-Archive $zip -DestinationPath $dir
+          Push-Location probe/reapi-client
+          go build -o "$dir\client.exe" .
+          if ($LASTEXITCODE -ne 0) { throw 'client build failed' }
+          Pop-Location
+          function Write-Config([string]$Data, [bool]$Verify) {
+            $fs = "filesystem: { content_path: `"$Data/cas`", temp_path: `"$Data/cas-tmp`", eviction_policy: { max_bytes: 30000000000 } }"
+            $cas = if ($Verify) { "verify: { verify_size: true, verify_hash: true, backend: { $fs } }" } else { $fs }
+            @"
+          {
+            stores: [
+              { name: "CAS", $cas },
+              { name: "AC", filesystem: {
+                  content_path: "$Data/ac", temp_path: "$Data/ac-tmp",
+                  eviction_policy: { max_bytes: 1000000000 } } },
+            ],
+            servers: [{
+              listener: { http: { socket_address: "127.0.0.1:9092" } },
+              services: {
+                cas: [{ instance_name: "", cas_store: "CAS" }],
+                ac: [{ instance_name: "", ac_store: "AC" }],
+                capabilities: [{ instance_name: "" }],
+                bytestream: [{ instance_name: "", cas_store: "CAS" }],
+                health: {},
+              },
+            }],
+          }
+          "@ | Set-Content "$dir\nativelink.json5"
+          }
+          function Start-Server {
+            $p = Start-Process "$dir\nativelink.exe" -ArgumentList "$dir\nativelink.json5" -PassThru -WindowStyle Hidden `
+              -RedirectStandardOutput "$dir\out-$(Get-Random).log" -RedirectStandardError "$dir\err-$(Get-Random).log"
+            foreach ($i in 1..60) {
+              try { Invoke-WebRequest http://127.0.0.1:9092/status -TimeoutSec 2 | Out-Null; return $p } catch { Start-Sleep 1 }
+            }
+            throw 'NativeLink did not come up'
+          }
+          function Invoke-Client {
+            & "$dir\client.exe" @args
+            if ($LASTEXITCODE -ne 0) { throw "client $args failed" }
+          }
+          $cases = @(
+            @{ Name = 'system drive, verified'; Data = ($dir -replace '\\', '/') + '/data-c-verify'; Verify = $true },
+            @{ Name = 'system drive, unverified'; Data = ($dir -replace '\\', '/') + '/data-c'; Verify = $false }
+          )
+          if ($env:DEVDRIVE) {
+            $cases += @{ Name = 'Dev Drive, verified'; Data = "$env:DEVDRIVE/data-verify"; Verify = $true }
+            $cases += @{ Name = 'Dev Drive, unverified'; Data = "$env:DEVDRIVE/data"; Verify = $false }
+          }
+          foreach ($case in $cases) {
+            "=== $($case.Name)"
+            Write-Config $case.Data $case.Verify
+            $server = Start-Server
+            Invoke-Client write
+            Invoke-Client read
+            Invoke-Client bulk 16 40000
+            Invoke-Client bulk 256 4000
+            Stop-Process -Id $server.Id -Force; $server.WaitForExit(30000) | Out-Null
+            $time = Measure-Command { $server = Start-Server }
+            "Restart took $([math]::Round($time.TotalSeconds, 1)) s"
+            Invoke-Client read
+            Stop-Process -Id $server.Id -Force; $server.WaitForExit(30000) | Out-Null
+          }
+          Get-ChildItem $dir -Filter *.log | Where-Object Length -gt 0 | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 15 }
