@@ -12,13 +12,16 @@ jobs:
   probe:
     runs-on:
       group: warpbuild
-      labels: warp-windows-2025-x64-16x
+      labels: warp-windows-2025-vs2026-x64-16x
     timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Turn off Defender scanning as builds do
+        run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
 
       - name: Inventory Visual Studio, MSVC toolsets, SDKs and disk
         run: |
