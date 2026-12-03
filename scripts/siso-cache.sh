@@ -3,6 +3,8 @@
 # localhost so only this job reaches it (no TLS or auth). Its storage lives in
 # a directory the workflow restores from and saves to the WarpBuild cache.
 #
+# On Windows, scripts/siso-cache.ps1 runs bb-storage instead; report serves both.
+#
 # Usage: siso-cache.sh start <dir> <restored: true|false>
 #        siso-cache.sh stop <dir>
 #        siso-cache.sh report <out dir>
@@ -53,11 +55,15 @@ stop)
     ;;
 report)
     out=$2
-    echo "Cache server: \`$(curl -fs localhost:9090/status | tr -d '\n ')\`"
+    # bazel-remote reports its size; bb-storage (Windows) has no such page.
+    if status=$(curl -fs localhost:9090/status); then
+        echo "Cache server: \`$(tr -d '\n ' <<< "$status")\`"
+    fi
     # A cache hit must produce what compiling would, so a warm build's CEF
     # library should match a cold build's of the same version byte for byte.
     framework="Chromium Embedded Framework.framework"
-    for lib in "$out/libcef.so" "$out/$framework/Chromium Embedded Framework"         "$out/$framework/Versions/A/Chromium Embedded Framework"; do
+    for lib in "$out/libcef.so" "$out/libcef.dll" "$out/$framework/Chromium Embedded Framework" \
+        "$out/$framework/Versions/A/Chromium Embedded Framework"; do
         if [ -f "$lib" ] && [ ! -L "$lib" ]; then
             echo
             echo "\`${lib#"$out/"}\` SHA-256: \`$(sha256 < "$lib" | cut -d' ' -f1)\`"
@@ -65,7 +71,8 @@ report)
     done
     metrics="$out/siso_metrics.json"
     if [ -f "$metrics" ]; then
-        python3 -I "$(dirname "$0")/siso-metrics.py" "$metrics"
+        python=python3; [ "${RUNNER_OS:-}" != Windows ] || python=python
+        "$python" -I "$(dirname "$0")/siso-metrics.py" "$metrics"
     fi
     ;;
 *)

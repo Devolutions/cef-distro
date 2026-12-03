@@ -52,8 +52,8 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
 - `runners`: where to build (`scripts/runners.ps1`).
   - `warpbuild` (default): the Devolutions `warpbuild` runner group. Linux
     builds on `warp-ubuntu-latest-x64-<n>x` (Ubuntu 24.04) as RDM uses, and
-    Windows on `warp-windows-2025-x64-<n>x` (Windows Server 2025 with Visual
-    Studio 2022); the arm64 targets cross-compile there. Cross-compiling arm64
+    Windows on `warp-windows-2025-vs2026-x64-<n>x` (Windows Server 2025 with
+    Visual Studio 2026); the arm64 targets cross-compile there. Cross-compiling arm64
     also builds an x64 copy of much of Chromium for the build's own tools, so
     the arm64 targets run on the 32 vCPU runners and the x64 ones on the 16
     vCPU runners, which finishes them all about when macOS does. Both macOS
@@ -64,8 +64,8 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
   - `github`: the Devolutions org's larger GitHub-hosted runners that RDM uses
     (`ubuntu-latest-16-cores`, `windows-latest-16-cores`, `macos-26-xlarge`),
     billed per minute.
-- `incremental`: reuse earlier work (default on; see below). Linux and macOS
-  builds on `warpbuild` restore the Siso cache; off starts them from an empty
+- `incremental`: reuse earlier work (default on; see below). Builds on
+  `warpbuild` restore the Siso cache; off starts them from an empty
   cache, which the build then fills and saves. Other builds update the newest seed in
   place instead of syncing from scratch, and every finished build saves its
   tree as the next seed either way.
@@ -91,8 +91,7 @@ incremental). The release runs only when every target succeeds.
    14 patched exports in `libcef`. The candidate archive, `SHA256SUMS`,
    `manifest.json` and `sbom.spdx.json` are uploaded as `candidate-<target>`
    (kept 14 days).
-4. **Seed**: except for Linux and macOS on `warpbuild`, which use the Siso
-   cache instead, the job then saves the finished tree as a `seed-<target>`
+4. **Seed**: except on `warpbuild`, which uses the Siso cache instead, the job then saves the finished tree as a `seed-<target>`
    artifact (kept 30 days) for the next build, incremental or not, unless less than an
    hour of job time is left. Trees are saved as split tar+zstd parts that preserve nanosecond
    mtimes (`scripts/tree.ps1`; on Windows it streams with .NET
@@ -118,16 +117,17 @@ incremental). The release runs only when every target succeeds.
    host architecture or tree path, or one that fails to download, restore or
    update, falls back to a fresh sync.
 
-   **Siso cache** (Linux and macOS on `warpbuild`, instead of seeds): a fresh
+   **Siso cache** (on `warpbuild`, instead of seeds): a fresh
    sync builds with Siso, Chromium's build tool, against a cache-only REAPI
-   backend: bazel-remote (`scripts/siso-cache.sh`), run inside the job and
+   backend: bazel-remote (`scripts/siso-cache.sh`; on Windows, where it has no
+   build, Buildbarn bb-storage with `scripts/siso-cache.ps1`), run inside the job and
    bound to localhost, whose storage is restored from and saved to the
    WarpBuild cache, scoped to the branch (a branch also reads master's, but
    cannot replace it). Setting `CEF_SISO_REAPI_ADDRESS` adds `use_siso=true
    use_remoteexec=true` to the GN args, installs `siso/backend.star` (and on
-   macOS `siso/rewrapper_mac.cfg`, which stands in for the rewrapper config
-   Google only ships to its own builders and which Chromium's Mac Siso config
-   requires), and runs Siso with remote execution off and local results uploaded
+   macOS and Windows `siso/rewrapper_<os>.cfg`, which stands in for the
+   rewrapper config Google only ships to its own builders and which Chromium's
+   Siso config requires there), and runs Siso with remote execution off and local results uploaded
    (`-re_exec_enable=false -re_cache_enable_write`). Each step Chromium's Siso
    config marks remote is keyed by its full action digest, the command line
    plus the digest of every input, so a hit gives the same output a clean
@@ -142,9 +142,17 @@ incremental). The release runs only when every target succeeds.
    (`scripts/siso-metrics.py`) and gives the SHA-256 of the built CEF library,
    which a warm build should reproduce. On macOS, links always run locally
    (Chromium does not support remote links there), as `libcef` does on Linux.
-   Windows keeps seeds: Chromium only caches its compiles with a packaged
-   hermetic Visual Studio toolchain, and bazel-remote has no Windows build. A
-   restore that fails twice builds from an empty cache.
+   On Windows, Chromium only caches compiles with a packaged hermetic Visual
+   Studio toolchain, whose headers and libraries sit inside the checkout and
+   become inputs of each step. `scripts/windows-toolchain.ps1` packages the
+   runner's Visual Studio 2026 with depot_tools' `package_from_installed.py`,
+   as Chromium's own toolchain packages are made (setting aside the image's
+   older MSVC toolsets, since the packager takes exactly one; about 20 minutes
+   and 3.3 GB), and caches the package per image version. With `CEF_WIN_TOOLCHAIN`
+   set to its hash, `build/vs_toolchain.py` installs and builds with it in
+   place of the toolchain Chromium pins (`GYP_MSVS_HASH_<hash>`,
+   `DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL`). A restore that fails twice builds
+   from an empty cache.
 6. The **release** workflow (`release.yml`) first checks that each patched
    library loads on a native runner. It checks every candidate's checksum and
    that its manifest carries this checkout's pins and patch blobs and matches

@@ -52,6 +52,7 @@ foreach ($checkout in @(
     }
 }
 Install-DistroPatches $src $cef
+Install-CefWinToolchain $src
 Install-CefSisoConfig $src $Target.Split('-')[0]
 Push-Location $cef
 try {

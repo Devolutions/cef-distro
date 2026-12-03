@@ -9,8 +9,8 @@ function Assert-Equal($Actual, $Expected) {
 $warp = & $script -Runners warpbuild -Targets $all | ConvertFrom-Json
 Assert-Equal $warp.'linux-x64' '{"group":"warpbuild","labels":"warp-ubuntu-latest-x64-16x"}'
 Assert-Equal $warp.'linux-arm64' '{"group":"warpbuild","labels":"warp-ubuntu-latest-x64-32x"}'
-Assert-Equal $warp.'windows-x64' '{"group":"warpbuild","labels":"warp-windows-2025-x64-16x"}'
-Assert-Equal $warp.'windows-arm64' '{"group":"warpbuild","labels":"warp-windows-2025-x64-32x"}'
+Assert-Equal $warp.'windows-x64' '{"group":"warpbuild","labels":"warp-windows-2025-vs2026-x64-16x"}'
+Assert-Equal $warp.'windows-arm64' '{"group":"warpbuild","labels":"warp-windows-2025-vs2026-x64-32x"}'
 Assert-Equal $warp.'macos-x64' '{"group":"warpbuild","labels":"warp-macos-26-arm64-12x"}'
 Assert-Equal $warp.'macos-arm64' '{"group":"warpbuild","labels":"warp-macos-26-arm64-12x"}'
 

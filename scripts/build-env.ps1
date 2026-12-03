@@ -20,21 +20,50 @@ function Set-CefBuildEnvironment([string]$Directory, [string]$Target) {
         $gn += 'use_sysroot=true', 'is_cfi=false'
         if ($arch -eq 'arm64') { $env:CEF_INSTALL_SYSROOT = 'arm64' }
     } else {
-        if ($platform -eq 'windows') { $env:DEPOT_TOOLS_WIN_TOOLCHAIN = '0' }
+        if ($platform -eq 'windows' -and -not (Set-CefWinToolchain (Join-Path $Directory 'chromium' 'src'))) {
+            $env:DEPOT_TOOLS_WIN_TOOLCHAIN = '0'
+        }
         if ($arch -eq 'arm64') { $env:CEF_ENABLE_ARM64 = '1' } else { $env:CEF_ENABLE_AMD64 = '1' }
     }
     $env:GN_DEFINES = $gn -join ' '
 }
 
+# With CEF_WIN_TOOLCHAIN set to the hash of a toolchain package that
+# scripts/windows-toolchain.ps1 made, in the directory
+# DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL names, Chromium builds with that hermetic
+# toolchain instead of the installed Visual Studio: GYP_MSVS_HASH_<hash>
+# is how build/vs_toolchain.py lets third parties map the toolchain Chromium
+# pins to their own. It needs the Chromium checkout, so it only applies once
+# one exists; until then the toolchain hook of the sync does nothing.
+function Set-CefWinToolchain([string]$Src) {
+    if (-not $env:CEF_WIN_TOOLCHAIN) { return $false }
+    $script = Join-Path $Src 'build' 'vs_toolchain.py'
+    if (-not (Test-Path -LiteralPath $script)) { return $false }
+    $match = Select-String -LiteralPath $script -Pattern "^TOOLCHAIN_HASH = '([0-9a-f]+)'$"
+    if (-not $match) { throw "No TOOLCHAIN_HASH in $script" }
+    Set-Item -Path "Env:GYP_MSVS_HASH_$($match.Matches[0].Groups[1].Value)" -Value $env:CEF_WIN_TOOLCHAIN
+    $env:DEPOT_TOOLS_WIN_TOOLCHAIN = '1'
+    return $true
+}
+
+# Installs the hermetic toolchain (see Set-CefWinToolchain) into the checkout
+# with Chromium's own toolchain hook.
+function Install-CefWinToolchain([string]$Src) {
+    if (-not $IsWindows -or -not (Set-CefWinToolchain $Src)) { return }
+    & python (Join-Path $Src 'build' 'vs_toolchain.py') update --force
+    if ($LASTEXITCODE -ne 0) { throw "Installing the Windows toolchain failed: $LASTEXITCODE" }
+}
+
 # With a cache-only REAPI backend, Chromium's Siso config and GN need a
-# rewrapper config on macOS hosts, which Google only ships to its own builders;
-# siso/rewrapper_mac.cfg stands in for it. GN checks that it exists, so it must
-# be in place before build files are generated.
+# rewrapper config on macOS and Windows hosts, which Google only ships to its
+# own builders; siso/rewrapper_<os>.cfg stands in for it. GN checks that it
+# exists, so it must be in place before build files are generated.
 function Install-CefSisoConfig([string]$Src, [string]$Platform) {
-    if (-not $env:CEF_SISO_REAPI_ADDRESS -or $Platform -ne 'macos') { return }
+    if (-not $env:CEF_SISO_REAPI_ADDRESS -or $Platform -notin 'macos', 'windows') { return }
     $dir = Join-Path $Src 'buildtools' 'reclient_cfgs' 'chromium-browser-clang'
+    $name = @{ macos = 'rewrapper_mac.cfg'; windows = 'rewrapper_windows.cfg' }[$Platform]
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'siso' 'rewrapper_mac.cfg') -Destination $dir -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'siso' $name) -Destination $dir -Force
 }
 
 # Applies this distribution's patches to the CEF and Chromium checkouts.

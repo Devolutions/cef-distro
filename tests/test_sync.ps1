@@ -76,7 +76,7 @@ try {
     # A cache-only REAPI backend switches the build to Siso with Chromium's remote steps.
     . (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts' 'build-env.ps1')
     $sisoSrc = Join-Path $temp 'siso-src'
-    $cfg = Join-Path $sisoSrc 'buildtools' 'reclient_cfgs' 'chromium-browser-clang' 'rewrapper_mac.cfg'
+    $cfgDir = Join-Path $sisoSrc 'buildtools' 'reclient_cfgs' 'chromium-browser-clang'
     Install-CefSisoConfig $sisoSrc 'macos'
     if (Test-Path -LiteralPath $sisoSrc) { throw 'A rewrapper config was installed without the Siso cache' }
     $env:CEF_SISO_REAPI_ADDRESS = 'localhost:9092'
@@ -85,18 +85,35 @@ try {
         if ($env:GN_DEFINES -notlike '*use_siso=true use_remoteexec=true*' -or $env:GN_DEFINES -like '*use_siso=false*') {
             throw "Unexpected Siso GN_DEFINES: $env:GN_DEFINES"
         }
-        # Only macOS needs the stand-in rewrapper config (see siso/rewrapper_mac.cfg).
-        foreach ($other in @('linux', 'windows')) {
-            Install-CefSisoConfig $sisoSrc $other
-            if (Test-Path -LiteralPath $sisoSrc) { throw "A rewrapper config was installed for $other" }
-        }
-        Install-CefSisoConfig $sisoSrc 'macos'
-        $lines = @(Get-Content -LiteralPath $cfg)
-        if (-not ($lines -cmatch '^platform=\S') -or $lines -cnotcontains 'remote_wrapper=') {
-            throw "Unexpected rewrapper config: $($lines -join '; ')"
+        # Only macOS and Windows need a stand-in rewrapper config (see siso/rewrapper_*.cfg).
+        Install-CefSisoConfig $sisoSrc 'linux'
+        if (Test-Path -LiteralPath $sisoSrc) { throw 'A rewrapper config was installed for linux' }
+        foreach ($os in @{ macos = 'rewrapper_mac.cfg'; windows = 'rewrapper_windows.cfg' }.GetEnumerator()) {
+            Install-CefSisoConfig $sisoSrc $os.Key
+            $lines = @(Get-Content -LiteralPath (Join-Path $cfgDir $os.Value))
+            if (-not ($lines -cmatch '^platform=\S*OSFamily=') -or $lines -cnotcontains 'remote_wrapper=') {
+                throw "Unexpected $($os.Value): $($lines -join '; ')"
+            }
         }
     } finally {
         Remove-Item Env:CEF_SISO_REAPI_ADDRESS
+    }
+    # A packaged Windows toolchain maps the hash Chromium pins to its own, once
+    # the checkout exists to read that hash from.
+    $toolchainSrc = Join-Path $temp 'toolchain-src'
+    if (Set-CefWinToolchain $toolchainSrc) { throw 'Hermetic toolchain used without CEF_WIN_TOOLCHAIN' }
+    $env:CEF_WIN_TOOLCHAIN = '0123456789abcdef'
+    try {
+        if (Set-CefWinToolchain $toolchainSrc) { throw 'Hermetic toolchain used before the checkout exists' }
+        New-Item -ItemType Directory -Path (Join-Path $toolchainSrc 'build') | Out-Null
+        Set-Content -LiteralPath (Join-Path $toolchainSrc 'build' 'vs_toolchain.py') -Value @(
+            "TOOLCHAIN_HASH = 'a1b2c3d4e5'", "SDK_VERSION = '10.0.28000.0'")
+        if (-not (Set-CefWinToolchain $toolchainSrc) -or $env:DEPOT_TOOLS_WIN_TOOLCHAIN -cne '1' -or
+            $env:GYP_MSVS_HASH_a1b2c3d4e5 -cne '0123456789abcdef') {
+            throw 'The packaged Windows toolchain was not selected'
+        }
+    } finally {
+        Remove-Item Env:CEF_WIN_TOOLCHAIN, Env:GYP_MSVS_HASH_a1b2c3d4e5, Env:DEPOT_TOOLS_WIN_TOOLCHAIN -ErrorAction SilentlyContinue
     }
     Write-Host 'PowerShell synchronization checks passed.'
 } finally {

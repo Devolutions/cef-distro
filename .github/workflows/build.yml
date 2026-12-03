@@ -36,7 +36,7 @@ on:
         default: true
       incremental:
         description: >-
-          Reuse earlier work: on WarpBuild Linux and macOS runners, the Siso cache of earlier
+          Reuse earlier work: on WarpBuild runners, the Siso cache of earlier
           build steps (off starts from an empty cache, then saves it); elsewhere,
           update the newest seed (a previous build's finished tree) in place
           instead of syncing from scratch; every finished build saves its tree as
@@ -110,11 +110,15 @@ jobs:
           esac
           echo "CEF_TREE=$tree" >> "$GITHUB_ENV"
           echo "CEF_PARTS=$parts" >> "$GITHUB_ENV"
-          # WarpBuild Linux and macOS builds use the Siso cache (see README) instead of seeds.
+          # WarpBuild builds use the Siso cache (see README) instead of seeds.
           if [ "$RUNNERS" = warpbuild ]; then
             case "$RUNNER_OS" in
               Linux) echo "CEF_SISO_CACHE=/mnt/siso-cache" >> "$GITHUB_ENV" ;;
               macOS) mkdir -p "$HOME/siso-cache"; echo "CEF_SISO_CACHE=$HOME/siso-cache" >> "$GITHUB_ENV" ;;
+              # The Siso cache needs Chromium's hermetic toolchain on Windows.
+              Windows)
+                echo "CEF_SISO_CACHE=C:/siso-cache" >> "$GITHUB_ENV"
+                echo "CEF_WIN_TOOLCHAIN_DIR=C:/cef-wintc" >> "$GITHUB_ENV" ;;
             esac
           fi
 
@@ -170,6 +174,54 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Packaging the runner's Visual Studio takes about 20 minutes, so each
+      # image's package is cached. Its hash, which the Siso cache keys include,
+      # covers only file paths and contents, so packaging the same Visual Studio
+      # again gives the same hash.
+      - name: Find the Windows toolchain package
+        id: wintc
+        if: env.CEF_WIN_TOOLCHAIN_DIR
+        shell: pwsh
+        run: '"key=$(./scripts/windows-toolchain.ps1 -Mode key)" >> $env:GITHUB_OUTPUT'
+
+      - name: Restore the Windows toolchain package
+        id: restore-wintc
+        if: env.CEF_WIN_TOOLCHAIN_DIR
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_WIN_TOOLCHAIN_DIR }}
+          key: ${{ steps.wintc.outputs.key }}
+
+      - name: Package the Windows toolchain
+        id: package-wintc
+        if: env.CEF_WIN_TOOLCHAIN_DIR && steps.restore-wintc.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath $env:CEF_WIN_TOOLCHAIN_DIR) { Remove-Item -LiteralPath $env:CEF_WIN_TOOLCHAIN_DIR -Recurse -Force }
+          ./scripts/windows-toolchain.ps1 -Mode package -Output $env:CEF_WIN_TOOLCHAIN_DIR
+
+      - name: Save the Windows toolchain package
+        if: steps.package-wintc.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: WarpBuilds/cache/save@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_WIN_TOOLCHAIN_DIR }}
+          key: ${{ steps.wintc.outputs.key }}
+
+      - name: Use the Windows toolchain package
+        if: env.CEF_WIN_TOOLCHAIN_DIR
+        shell: pwsh
+        run: |
+          $zip = @(Get-ChildItem -LiteralPath $env:CEF_WIN_TOOLCHAIN_DIR -Filter '*.zip')
+          if ($zip.Count -ne 1) { throw "Expected one toolchain package in $env:CEF_WIN_TOOLCHAIN_DIR, found $($zip.Count)" }
+          Write-Host "Toolchain package: $($zip[0].Name)"
+          # See Set-CefWinToolchain in scripts/build-env.ps1.
+          "CEF_WIN_TOOLCHAIN=$($zip[0].BaseName)" >> $env:GITHUB_ENV
+          "DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL=$((Resolve-Path -LiteralPath $env:CEF_WIN_TOOLCHAIN_DIR).ProviderPath)\" >> $env:GITHUB_ENV
+
       # The cache is scoped to the branch, which also reads master's; other
       # branches cannot replace what master builds restore.
       - name: Restore the Siso cache
@@ -200,7 +252,12 @@ jobs:
         shell: bash
         env:
           RESTORED: ${{ (steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key) != '' }}
-        run: scripts/siso-cache.sh start "$CEF_SISO_CACHE" "$RESTORED"
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -File scripts/siso-cache.ps1 start "$CEF_SISO_CACHE" "$RESTORED"
+          else
+            scripts/siso-cache.sh start "$CEF_SISO_CACHE" "$RESTORED"
+          fi
 
       - name: Find the newest seed
         id: seed
@@ -298,7 +355,12 @@ jobs:
       - name: Stop the Siso cache server
         if: always() && env.CEF_SISO_CACHE
         shell: bash
-        run: scripts/siso-cache.sh stop "$CEF_SISO_CACHE"
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -File scripts/siso-cache.ps1 stop "$CEF_SISO_CACHE"
+          else
+            scripts/siso-cache.sh stop "$CEF_SISO_CACHE"
+          fi
 
       - name: Save the Siso cache
         id: save-cache
