@@ -36,7 +36,7 @@ on:
         default: true
       incremental:
         description: >-
-          Reuse earlier work: on WarpBuild Linux runners, the Siso cache of earlier
+          Reuse earlier work: on WarpBuild Linux and macOS runners, the Siso cache of earlier
           build steps (off starts from an empty cache, then saves it); elsewhere,
           update the newest seed (a previous build's finished tree) in place
           instead of syncing from scratch; every finished build saves its tree as
