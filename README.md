@@ -64,9 +64,11 @@ Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
   - `github`: the Devolutions org's larger GitHub-hosted runners that RDM uses
     (`ubuntu-latest-16-cores`, `windows-latest-16-cores`, `macos-26-xlarge`),
     billed per minute.
-- `incremental`: update the newest seed in place instead of syncing from
-  scratch (default on; see below). Every finished build saves its tree as the
-  next seed either way.
+- `incremental`: reuse earlier work (default on; see below). Linux builds on
+  `warpbuild` restore the Siso cache; off starts them from an empty cache,
+  which the build then fills and saves. Other builds update the newest seed in
+  place instead of syncing from scratch, and every finished build saves its
+  tree as the next seed either way.
 
 Each target builds in one job, which times out after six hours, the most a
 GitHub-hosted job can run; on either set of runners a target finishes well
@@ -89,7 +91,8 @@ incremental). The release runs only when every target succeeds.
    14 patched exports in `libcef`. The candidate archive, `SHA256SUMS`,
    `manifest.json` and `sbom.spdx.json` are uploaded as `candidate-<target>`
    (kept 14 days).
-4. **Seed**: the job then saves the finished tree as a `seed-<target>` artifact
+4. **Seed**: except for Linux on `warpbuild`, which uses the Siso cache
+   instead, the job then saves the finished tree as a `seed-<target>` artifact
    (kept 30 days) for the next build, incremental or not, unless less than an
    hour of job time is left. Trees are saved as split tar+zstd parts that preserve nanosecond
    mtimes (`scripts/tree.ps1`; on Windows it streams with .NET
@@ -115,20 +118,27 @@ incremental). The release runs only when every target succeeds.
    host architecture or tree path, or one that fails to download, restore or
    update, falls back to a fresh sync.
 
-   **Siso cache pilot** (`probe-siso.yml`, Linux only, publishes nothing):
-   instead of resuming a tree, a fresh sync builds with Siso, Chromium's
-   build tool, against a cache-only REAPI backend: bazel-remote, run inside
-   the job and bound to localhost, whose storage persists in the WarpBuild
-   cache (branch-scoped, so only master's runs feed master's builds). Setting
-   `CEF_SISO_REAPI_ADDRESS` adds `use_siso=true use_remoteexec=true` to the
-   GN args, installs `siso/backend.star`, and runs Siso with remote execution
-   off and local results uploaded (`-re_exec_enable=false
-   -re_cache_enable_write`). Each step Chromium's Siso config marks remote is
-   keyed by its full action digest, the command line plus the digest of every
-   input, so a hit gives the same output a clean build would; Clang modules
-   stay on. The job summary counts cache hits (`scripts/siso-metrics.py`) and
-   records the `libcef.so` digest, which must match between a cold and a warm
-   run of the same commit.
+   **Siso cache** (Linux on `warpbuild`, instead of seeds): a fresh sync
+   builds with Siso, Chromium's build tool, against a cache-only REAPI
+   backend: bazel-remote (`scripts/siso-cache.sh`), run inside the job and
+   bound to localhost, whose storage is restored from and saved to the
+   WarpBuild cache, scoped to the branch (a branch also reads master's, but
+   cannot replace it). Setting `CEF_SISO_REAPI_ADDRESS` adds `use_siso=true
+   use_remoteexec=true` to the GN args, installs `siso/backend.star`, and runs
+   Siso with remote execution off and local results uploaded
+   (`-re_exec_enable=false -re_cache_enable_write`). Each step Chromium's Siso
+   config marks remote is keyed by its full action digest, the command line
+   plus the digest of every input, so a hit gives the same output a clean
+   build would; Clang modules stay on. On a 16 vCPU runner, linux-x64 built in
+   1 h 47 min from an empty cache and in 7 min from a full one (48,181 of
+   48,184 cacheable steps hit), with a byte-identical `libcef.so`; two
+   independent builds from empty caches also produced identical caches. The
+   steps Chromium never caches (mojom generators, lint, Rust rlibs, nasm) take
+   about 2 CPU hours. The cache holds up to 30 GB, least recently used
+   entries evicted first, and saves as about 1.7 GB per CEF version; each
+   build deletes the one it started from. The job summary counts cache hits
+   (`scripts/siso-metrics.py`). A restore that fails twice builds from an
+   empty cache.
 6. The **release** workflow (`release.yml`) first checks that each patched
    library loads on a native runner. It checks every candidate's checksum and
    that its manifest carries this checkout's pins and patch blobs and matches

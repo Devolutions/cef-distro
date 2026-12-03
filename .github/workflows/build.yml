@@ -35,7 +35,12 @@ on:
         type: boolean
         default: true
       incremental:
-        description: Update the newest seed (a previous build's finished tree) in place instead of syncing from scratch; every finished build saves its tree as the next seed
+        description: >-
+          Reuse earlier work: on WarpBuild Linux runners, the Siso cache of earlier
+          build steps (off starts from an empty cache, then saves it); elsewhere,
+          update the newest seed (a previous build's finished tree) in place
+          instead of syncing from scratch; every finished build saves its tree as
+          the next seed
         type: boolean
         default: true
 permissions:
@@ -86,6 +91,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       INCREMENTAL: ${{ inputs.incremental }}
+      RUNNERS: ${{ inputs.runners || 'warpbuild' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -104,6 +110,10 @@ jobs:
           esac
           echo "CEF_TREE=$tree" >> "$GITHUB_ENV"
           echo "CEF_PARTS=$parts" >> "$GITHUB_ENV"
+          # WarpBuild Linux builds use the Siso cache (see README) instead of seeds.
+          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNERS" = warpbuild ]; then
+            echo "CEF_SISO_CACHE=/mnt/siso-cache" >> "$GITHUB_ENV"
+          fi
 
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
@@ -114,8 +124,8 @@ jobs:
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
             /usr/local/lib/node_modules /opt/google
           sudo docker image prune --all --force >/dev/null || true
-          sudo mkdir -p /mnt/cef-parts
-          sudo chown "$(id -u):$(id -g)" /mnt/cef-parts
+          sudo mkdir -p /mnt/cef-parts /mnt/siso-cache
+          sudo chown "$(id -u):$(id -g)" /mnt/cef-parts /mnt/siso-cache
           df -h / /mnt
 
       - name: Select Xcode and free disk space (macOS)
@@ -157,9 +167,41 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The cache is scoped to the branch, which also reads master's; other
+      # branches cannot replace what master builds restore.
+      - name: Restore the Siso cache
+        id: restore-cache
+        if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true'
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_SISO_CACHE }}
+          key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: siso-${{ matrix.target }}-
+
+      # A download can stall short of the end; the action then reports a miss.
+      - name: Retry restoring the Siso cache
+        id: restore-cache-retry
+        if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true' && steps.restore-cache.outputs.cache-matched-key == ''
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_SISO_CACHE }}
+          key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: siso-${{ matrix.target }}-
+
+      - name: Start the Siso cache server
+        if: env.CEF_SISO_CACHE
+        shell: bash
+        env:
+          RESTORED: ${{ (steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key) != '' }}
+        run: scripts/siso-cache.sh start "$CEF_SISO_CACHE" "$RESTORED"
+
       - name: Find the newest seed
         id: seed
-        if: env.INCREMENTAL == 'true'
+        if: env.INCREMENTAL == 'true' && !env.CEF_SISO_CACHE
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -230,8 +272,51 @@ jobs:
           ./scripts/sync.ps1 -Directory $env:CEF_TREE -Target $env:TARGET
 
       - name: Build
+        id: build
         shell: pwsh
         run: ./scripts/build.ps1 -Directory $env:CEF_TREE -Target $env:TARGET
+
+      - name: Report Siso cache use
+        if: always() && env.CEF_SISO_CACHE && steps.build.outcome != 'skipped'
+        continue-on-error: true
+        shell: bash
+        env:
+          RESTORED: ${{ steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key || 'none' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Siso cache: $TARGET"
+            echo
+            echo "Restored cache: $RESTORED"
+            echo
+            scripts/siso-cache.sh report "$CEF_TREE/chromium/src/out/Release_GN_${TARGET#*-}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop the Siso cache server
+        if: always() && env.CEF_SISO_CACHE
+        shell: bash
+        run: scripts/siso-cache.sh stop "$CEF_SISO_CACHE"
+
+      - name: Save the Siso cache
+        id: save-cache
+        if: env.CEF_SISO_CACHE && steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 45
+        uses: WarpBuilds/cache/save@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_SISO_CACHE }}
+          key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Only the newest cache is ever restored; the one this build started from
+      # now only costs storage.
+      - name: Delete the Siso cache this build started from
+        if: steps.save-cache.outcome == 'success' && (steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key) != ''
+        continue-on-error: true
+        uses: WarpBuilds/cache@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_SISO_CACHE }}
+          key: ${{ steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key }}
+          delete-cache: true
 
       - name: Create minimal distribution, SBOM and verify patched exports
         shell: pwsh
@@ -263,6 +348,7 @@ jobs:
       # costs that build a fresh sync, not this one.
       - name: Save finished tree as the next build's seed
         id: save-seed
+        if: ${{ !env.CEF_SISO_CACHE }}
         continue-on-error: true
         shell: bash
         run: |
