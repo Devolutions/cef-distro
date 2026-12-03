@@ -13,6 +13,14 @@ on:
         description: Package and install the VS toolchain (about 20 minutes)
         type: boolean
         default: true
+      nativelink:
+        description: Measure NativeLink (about 25 minutes)
+        type: boolean
+        default: true
+      bbstorage:
+        description: Measure Buildbarn bb-storage
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -125,7 +133,110 @@ jobs:
           fsutil devdrv query R: | Out-Host
           "root=R:/nativelink" >> $env:GITHUB_OUTPUT
 
+      - name: Build the REAPI test client
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\client" | Out-Null
+          Push-Location probe/reapi-client
+          go build -o "$env:RUNNER_TEMP\client\client.exe" .
+          if ($LASTEXITCODE -ne 0) { throw 'client build failed' }
+
+      - name: Measure Buildbarn bb-storage as a cache-only REAPI server
+        if: inputs.bbstorage
+        id: bbstorage
+        continue-on-error: true
+        env:
+          DEVDRIVE: ${{ steps.devdrive.outputs.root }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'bb-storage'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          # The release that Buildbarn's own bb-deployments pins, with its storage layout.
+          $exe = "$dir\bb_storage.exe"
+          Invoke-WebRequest https://github.com/buildbarn/bb-storage/releases/download/20261102T091443Z-ca3d8b4/bb_storage.windows_amd64.exe -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne 'A5CD44F923BBE52936B9E1DD76DA9EF83C277BCC6D990FA935D4D5C85356F343') { throw 'bb-storage checksum mismatch' }
+          function Get-LocalStore([string]$Data, [string]$Name, [long]$KeyMapBytes, [long]$BlockBytes, [int]$NewBlocks, [string]$Extra) {
+            @"
+          { 'local': {
+              keyLocationMap: { onBlockDevice: { file: { path: '$Data/$Name/key_location_map', sizeBytes: $KeyMapBytes } },
+                maximumGetAttempts: 16, maximumPutAttempts: 64 },
+              oldBlocks: 8, currentBlocks: 24, newBlocks: $NewBlocks,
+              blocksOnBlockDevice: { source: { file: { path: '$Data/$Name/blocks', sizeBytes: $BlockBytes } }, spareBlocks: 3 },
+              persistent: { stateDirectoryPath: '$Data/$Name/persistent_state', minimumEpochInterval: '5s' },
+              $Extra
+          } }
+          "@
+          }
+          function Write-Config([string]$Data) {
+            foreach ($name in 'cs', 'cms', 'ac', 'fsac') { New-Item -ItemType Directory -Force "$Data/$name/persistent_state" | Out-Null }
+            $cs = Get-LocalStore $Data 'cs' 400MB 8GB 3 "chunkingParameters: { minChunkSizeBytes: 256 * 1024, horizonSizeBytes: 8 * 256 * 1024 },"
+            $cms = Get-LocalStore $Data 'cms' 1MB 20MB 1 ''
+            $ac = Get-LocalStore $Data 'ac' 16MB 512MB 1 ''
+            $fsac = Get-LocalStore $Data 'fsac' 1MB 20MB 1 ''
+            @"
+          {
+            grpcServers: [{ listenAddresses: ['127.0.0.1:9092'], authenticationPolicy: { allow: {} } }],
+            maximumMessageSizeBytes: 16 * 1024 * 1024,
+            supportedCompressors: ['ZSTD'],
+            contentAddressableStorageServer: {
+              contentAddressableStorage: { chunkStorage: $cs, chunkMappingStorage: $cms },
+              getAuthorizer: { allow: {} }, putAuthorizer: { allow: {} }, findMissingAuthorizer: { allow: {} },
+              maximumChunkCount: 100000,
+            },
+            actionCache: { backend: $ac, getAuthorizer: { allow: {} }, putAuthorizer: { allow: {} } },
+            fileSystemAccessCache: { backend: $fsac, getAuthorizer: { allow: {} }, putAuthorizer: { allow: {} } },
+          }
+          "@ | Set-Content "$dir\storage.jsonnet"
+          }
+          function Start-Server {
+            $p = Start-Process $exe -ArgumentList "$dir\storage.jsonnet" -PassThru -WindowStyle Hidden `
+              -RedirectStandardOutput "$dir\out-$(Get-Random).log" -RedirectStandardError "$dir\err-$(Get-Random).log"
+            foreach ($i in 1..120) {
+              if ($p.HasExited) { break }
+              try { $t = [Net.Sockets.TcpClient]::new('127.0.0.1', 9092); $t.Dispose(); return $p } catch { Start-Sleep -Milliseconds 500 }
+            }
+            Get-ChildItem $dir -Filter *.log | Where-Object Length -gt 0 | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 20 }
+            throw 'bb-storage did not come up'
+          }
+          function Invoke-Client {
+            & "$env:RUNNER_TEMP\client\client.exe" @args
+            if ($LASTEXITCODE -ne 0) { throw "client $args failed" }
+          }
+          $cases = @(@{ Name = 'system drive'; Data = ($dir -replace '\\', '/') + '/data' })
+          if ($env:DEVDRIVE) { $cases += @{ Name = 'Dev Drive'; Data = "$env:DEVDRIVE/bb-storage" } }
+          $failed = 0
+          foreach ($case in $cases) {
+            "=== $($case.Name)"
+            Write-Config $case.Data
+            $time = Measure-Command { $server = Start-Server }
+            "Start took $([math]::Round($time.TotalSeconds, 1)) s"
+            try {
+              Invoke-Client write
+              Invoke-Client read
+              Invoke-Client bulk 16 40000
+              Invoke-Client bulk 256 4000
+              # State is written 5 s after the last write (minimumEpochInterval);
+              # a hard kill is the only way to stop it on Windows.
+              Start-Sleep 20
+              Stop-Process -Id $server.Id -Force; $server.WaitForExit(30000) | Out-Null
+              $time = Measure-Command { $server = Start-Server }
+              "Restart took $([math]::Round($time.TotalSeconds, 1)) s"
+              Invoke-Client read
+            } catch {
+              "FAILED: $_"
+              $failed++
+            } finally {
+              Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue; $server.WaitForExit(30000) | Out-Null
+            }
+            $files = Get-ChildItem $case.Data -Recurse -File
+            "data: $($files.Count) files, $([math]::Round(($files | Measure-Object Length -Sum).Sum/1GB, 2)) GB allocated"
+          }
+          Get-ChildItem $dir -Filter *.log | Where-Object Length -gt 0 | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 15 }
+          if ($failed) { throw "$failed bb-storage cases failed" }
+
       - name: Measure NativeLink as a cache-only REAPI server
+        if: inputs.nativelink
         env:
           GOTOOLCHAIN: auto
           DEVDRIVE: ${{ steps.devdrive.outputs.root }}
