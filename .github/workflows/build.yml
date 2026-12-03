@@ -110,9 +110,12 @@ jobs:
           esac
           echo "CEF_TREE=$tree" >> "$GITHUB_ENV"
           echo "CEF_PARTS=$parts" >> "$GITHUB_ENV"
-          # WarpBuild Linux builds use the Siso cache (see README) instead of seeds.
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNERS" = warpbuild ]; then
-            echo "CEF_SISO_CACHE=/mnt/siso-cache" >> "$GITHUB_ENV"
+          # WarpBuild Linux and macOS builds use the Siso cache (see README) instead of seeds.
+          if [ "$RUNNERS" = warpbuild ]; then
+            case "$RUNNER_OS" in
+              Linux) echo "CEF_SISO_CACHE=/mnt/siso-cache" >> "$GITHUB_ENV" ;;
+              macOS) mkdir -p "$HOME/siso-cache"; echo "CEF_SISO_CACHE=$HOME/siso-cache" >> "$GITHUB_ENV" ;;
+            esac
           fi
 
       - name: Free disk space (Linux)

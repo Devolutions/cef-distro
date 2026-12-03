@@ -8,10 +8,10 @@
 #        siso-cache.sh report <out dir>
 set -euo pipefail
 
-version=2.6.4
-sha256=6a6b64666c2238ec6b49b7b29f5e41e4149de09417a0028897c9bffe40376876
 server="$RUNNER_TEMP/bazel-remote"
 pidfile="$RUNNER_TEMP/bazel-remote.pid"
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 case "${1:-}" in
 start)
@@ -21,9 +21,19 @@ start)
         find "${dir:?}" -mindepth 1 -delete
     fi
     du -sh "$dir"
+    version=2.6.4
+    case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64)
+        asset=linux-amd64 sha256=6a6b64666c2238ec6b49b7b29f5e41e4149de09417a0028897c9bffe40376876 ;;
+    Darwin-arm64)
+        asset=darwin-arm64 sha256=ebde44a9dd6fd645b1ee36b6bf5fe141c3e5aa193ae59f031b50cc390cd1a0a2 ;;
+    *)
+        echo "No bazel-remote build is pinned for $(uname -s) $(uname -m)" >&2
+        exit 1 ;;
+    esac
     curl -fsSL --retry 3 -o "$server" \
-        "https://github.com/buchgr/bazel-remote/releases/download/v$version/bazel-remote-$version-linux-amd64"
-    echo "$sha256  $server" | sha256sum -c -
+        "https://github.com/buchgr/bazel-remote/releases/download/v$version/bazel-remote-$version-$asset"
+    echo "$sha256  $server" | sha256 -c -
     chmod +x "$server"
     # 30 GB holds several CEF versions; bazel-remote evicts the least recently
     # used entries beyond that, which keeps the saved cache from growing.
@@ -44,6 +54,15 @@ stop)
 report)
     out=$2
     echo "Cache server: \`$(curl -fs localhost:9090/status | tr -d '\n ')\`"
+    # A cache hit must produce what compiling would, so a warm build's CEF
+    # library should match a cold build's of the same version byte for byte.
+    framework="Chromium Embedded Framework.framework"
+    for lib in "$out/libcef.so" "$out/$framework/Chromium Embedded Framework"         "$out/$framework/Versions/A/Chromium Embedded Framework"; do
+        if [ -f "$lib" ] && [ ! -L "$lib" ]; then
+            echo
+            echo "\`${lib#"$out/"}\` SHA-256: \`$(sha256 < "$lib" | cut -d' ' -f1)\`"
+        fi
+    done
     metrics="$out/siso_metrics.json"
     if [ -f "$metrics" ]; then
         python3 -I "$(dirname "$0")/siso-metrics.py" "$metrics"

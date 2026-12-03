@@ -75,11 +75,25 @@ try {
     }
     # A cache-only REAPI backend switches the build to Siso with Chromium's remote steps.
     . (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts' 'build-env.ps1')
+    $sisoSrc = Join-Path $temp 'siso-src'
+    $cfg = Join-Path $sisoSrc 'buildtools' 'reclient_cfgs' 'chromium-browser-clang' 'rewrapper_mac.cfg'
+    Install-CefSisoConfig $sisoSrc 'macos'
+    if (Test-Path -LiteralPath $sisoSrc) { throw 'A rewrapper config was installed without the Siso cache' }
     $env:CEF_SISO_REAPI_ADDRESS = 'localhost:9092'
     try {
         Set-CefBuildEnvironment $build "$platform-x64"
         if ($env:GN_DEFINES -notlike '*use_siso=true use_remoteexec=true*' -or $env:GN_DEFINES -like '*use_siso=false*') {
             throw "Unexpected Siso GN_DEFINES: $env:GN_DEFINES"
+        }
+        # Only macOS needs the stand-in rewrapper config (see siso/rewrapper_mac.cfg).
+        foreach ($other in @('linux', 'windows')) {
+            Install-CefSisoConfig $sisoSrc $other
+            if (Test-Path -LiteralPath $sisoSrc) { throw "A rewrapper config was installed for $other" }
+        }
+        Install-CefSisoConfig $sisoSrc 'macos'
+        $lines = @(Get-Content -LiteralPath $cfg)
+        if (-not ($lines -cmatch '^platform=\S') -or $lines -cnotcontains 'remote_wrapper=') {
+            throw "Unexpected rewrapper config: $($lines -join '; ')"
         }
     } finally {
         Remove-Item Env:CEF_SISO_REAPI_ADDRESS

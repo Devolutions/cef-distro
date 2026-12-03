@@ -26,6 +26,17 @@ function Set-CefBuildEnvironment([string]$Directory, [string]$Target) {
     $env:GN_DEFINES = $gn -join ' '
 }
 
+# With a cache-only REAPI backend, Chromium's Siso config and GN need a
+# rewrapper config on macOS hosts, which Google only ships to its own builders;
+# siso/rewrapper_mac.cfg stands in for it. GN checks that it exists, so it must
+# be in place before build files are generated.
+function Install-CefSisoConfig([string]$Src, [string]$Platform) {
+    if (-not $env:CEF_SISO_REAPI_ADDRESS -or $Platform -ne 'macos') { return }
+    $dir = Join-Path $Src 'buildtools' 'reclient_cfgs' 'chromium-browser-clang'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'siso' 'rewrapper_mac.cfg') -Destination $dir -Force
+}
+
 # Applies this distribution's patches to the CEF and Chromium checkouts.
 function Install-DistroPatches([string]$Src, [string]$Cef) {
     $trees = @(
