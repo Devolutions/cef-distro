@@ -1,9 +1,9 @@
 {
-  "cef_branch": "8078",
-  "cef_commit": "4c04358673bc8ffd6e1c5957c3dd255277636829",
-  "cef_version": "156.0.33+g4c04358+chromium-156.0.8078.114",
-  "chromium_tag": "156.0.8078.114",
-  "chromium_commit": "ea19f9737303a76e07b53c6a1eec43355aca3b1d",
+  "cef_branch": "8127",
+  "cef_commit": "23f1736e2d5e65155607a588e09ab3efd254dd38",
+  "cef_version": "158.0.6+g23f1736+chromium-158.0.8127.89",
+  "chromium_tag": "158.0.8127.89",
+  "chromium_commit": "1de57fa19722fa6d6841d4f596c394d015580656",
   "depot_tools_commit": "132599ebbd8d22d1b1bd5ea703a6d3bc493edd71",
   "automate_git_blob": "9c0a6695396ae8397a17c4a406ae8f9becf1fa29"
 }

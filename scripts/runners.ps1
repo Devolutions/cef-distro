@@ -3,7 +3,7 @@
 # warpbuild is the Devolutions warpbuild runner group: Linux on
 # warp-ubuntu-latest-x64-<n>x (Ubuntu 24.04) as RDM uses, and Windows on
 # warp-windows-2025-vs2026-x64-<n>x (Windows Server 2025 with Visual Studio
-# 2026, which Chromium 156 builds with and the Siso cache packages). The
+# 2026, which Chromium 158 builds with and the Siso cache packages). The
 # arm64 targets cross-compile there and also build an x64 copy of much of
 # Chromium for the build's own tools, so they run on 32 vCPUs and the x64
 # targets on 16, which finishes them all about when macOS does. Both macOS

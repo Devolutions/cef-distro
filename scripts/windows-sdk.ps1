@@ -1,5 +1,5 @@
 # Installs the Windows SDK that Chromium requires (build/vs_toolchain.py) when
-# the hosted runner does not have it. Chromium 156 requires 10.0.28000.
+# the hosted runner does not have it. Chromium 158 requires 10.0.28000.
 $ErrorActionPreference = 'Stop'
 $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.28000.0\um\dcomp.h"
 if (-not (Test-Path $sdk)) {
