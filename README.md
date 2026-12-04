@@ -265,7 +265,10 @@ text. The release validates every SPDX SBOM with the SPDX project's
 against its schema with
 [cyclonedx-python-lib](https://github.com/CycloneDX/cyclonedx-python-lib), and
 does not publish an invalid one. **Probe SBOM** (`probe-sbom.yml`) writes
-the SBOM of a saved tree without building.
+the SBOM of a saved tree without building. **Add CycloneDX SBOMs to a
+release** (`add-cyclonedx.yml`) gives a release published before CycloneDX
+SBOMs were made its CycloneDX SBOMs, converted from its own SPDX SBOMs,
+validated, attested and added to its `SHA256SUMS` and release notes.
 
 ## Updates
 
