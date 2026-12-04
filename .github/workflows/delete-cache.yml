@@ -1,0 +1,94 @@
+# Deletes WarpBuild cache entries by key, such as Siso caches that builds
+# before the "Find the Siso cache" step left behind. WarpBuild matches an
+# entry by its key and a version made from the saved path, the compression,
+# the OS and the architecture, so each key is deleted from a runner like the
+# one that saved it, with the same path, and then looked up to check that it
+# is gone.
+name: Delete WarpBuild caches
+on:
+  workflow_dispatch:
+    inputs:
+      keys:
+        description: >-
+          Cache keys to delete, separated by spaces: siso-<target>-<run>-<attempt>
+          or wintc-<toolchain>
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    outputs:
+      caches: ${{ steps.plan.outputs.caches }}
+    steps:
+      - id: plan
+        env:
+          KEYS: ${{ inputs.keys }}
+        run: |
+          set -euo pipefail
+          caches='[]'
+          for key in $KEYS; do
+            # The paths and runners build.yml saves each kind of cache with.
+            case "$key" in
+              siso-linux-*) runner=warp-ubuntu-latest-x64-2x; path=/mnt/siso-cache ;;
+              siso-macos-*) runner=warp-macos-26-arm64-6x; path=/Users/runner/siso-cache ;;
+              siso-windows-*) runner=warp-windows-2025-vs2026-x64-16x; path=C:/siso-cache ;;
+              wintc-*) runner=warp-windows-2025-vs2026-x64-16x; path=C:/cef-wintc ;;
+              *) echo "Not a cache key build.yml saves: $key" >&2; exit 1 ;;
+            esac
+            caches=$(jq -c --arg key "$key" --arg runner "$runner" --arg path "$path" \
+              '. + [{key: $key, runner: $runner, path: $path}]' <<< "$caches")
+          done
+          if [ "$caches" = '[]' ]; then echo 'No keys given' >&2; exit 1; fi
+          echo "caches=$caches" >> "$GITHUB_OUTPUT"
+
+  delete:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        cache: ${{ fromJSON(needs.plan.outputs.caches) }}
+    name: ${{ matrix.cache.key }}
+    runs-on:
+      group: warpbuild
+      labels: ${{ matrix.cache.runner }}
+    steps:
+      # A key looked up with another version is not found, and deleting it
+      # would then do nothing, so the entry must first be found as it is.
+      - name: Find the cache
+        id: find
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ matrix.cache.path }}
+          key: ${{ matrix.cache.key }}
+          lookup-only: true
+      - name: Check that it was found
+        shell: bash
+        env:
+          FOUND: ${{ steps.find.outputs.cache-matched-key }}
+          KEY: ${{ matrix.cache.key }}
+        run: |
+          if [ "$FOUND" != "$KEY" ]; then echo "$KEY is not cached for this runner and path" >&2; exit 1; fi
+      - name: Delete the cache
+        uses: WarpBuilds/cache@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ matrix.cache.path }}
+          key: ${{ matrix.cache.key }}
+          delete-cache: true
+      - name: Look the cache up
+        id: lookup
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ matrix.cache.path }}
+          key: ${{ matrix.cache.key }}
+          lookup-only: true
+      - name: Check that it is gone
+        shell: bash
+        env:
+          FOUND: ${{ steps.lookup.outputs.cache-matched-key }}
+          KEY: ${{ matrix.cache.key }}
+        run: |
+          if [ -n "$FOUND" ]; then echo "$KEY is still cached" >&2; exit 1; fi
+          echo "Deleted $KEY"

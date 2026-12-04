@@ -139,7 +139,9 @@ incremental). The release runs only when every target succeeds.
    about 2 CPU hours. The cache holds up to 30 GB, least recently used
    entries evicted first, and saves as about 1.7 GB per CEF version; once
    a build saves its own, it deletes the newest one it found when it
-   started, even if it could not download it. The job summary counts cache hits
+   started, even if it could not download it. **Delete WarpBuild caches**
+   (`delete-cache.yml`) deletes cache entries by key, from a runner like the
+   one that saved them. The job summary counts cache hits
    (`scripts/siso-metrics.py`) and gives the SHA-256 of the built CEF library,
    which a warm build should reproduce. On macOS, links always run locally
    (Chromium does not support remote links there), as `libcef` does on Linux.
