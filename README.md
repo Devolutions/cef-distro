@@ -200,8 +200,9 @@ Each release contains, per target:
   distribution has the same name, so identify a patched one by its release and
   checksum, never by its name, CEF's API hash or its version.
 - `manifest-<target>.json`: the upstream pins, repository commit, patch
-  identities, the archive's SHA-256 and its SBOM, with the status `verified`.
-- `cef-<upstream version>-<target>.spdx.json`: the archive's SBOM.
+  identities, the archive's SHA-256 and its SBOMs, with the status `verified`.
+- `cef-<upstream version>-<target>.spdx.json`: the archive's SBOM in SPDX 2.3.
+- `cef-<upstream version>-<target>.cdx.json`: the same SBOM in CycloneDX 1.6.
 
 `SHA256SUMS` lists every archive, SBOM and manifest, and every released file has
 a GitHub build provenance attestation:
@@ -247,9 +248,23 @@ tools that are only used to build the library.
 
 When a release is prepared, `sbom.py finish` applies the same rules to each
 candidate's SBOM, so candidates built before a rule changed get it, and
-records the archive's file name and SHA-256. The release then validates every
-SBOM with the SPDX project's [spdx-tools](https://github.com/spdx/tools-python)
-and does not publish an invalid one. **Probe SBOM** (`probe-sbom.yml`) writes
+records the archive's file name and SHA-256. Identifiers on the SPDX license
+list are written in its case (some `README.chromium` files write `mit`), from
+`scripts/spdx-ids.txt`, the list as the CycloneDX schema has it.
+
+`sbom.py cyclonedx` then writes the finished document as a
+[CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) SBOM with the same
+content: the archive (with its SHA-256 and file name) is the BOM's component,
+CEF, Chromium and the third-party packages are its components with their
+versions, CPEs and package URLs, and this repository's patches are the
+`pedigree` of CEF and Chromium. A declared license stays one SPDX expression,
+except one with a `LicenseRef`, whose text an expression cannot carry: its
+licenses are then listed separately, the `LicenseRef` by its name and license
+text. The release validates every SPDX SBOM with the SPDX project's
+[spdx-tools](https://github.com/spdx/tools-python) and every CycloneDX SBOM
+against its schema with
+[cyclonedx-python-lib](https://github.com/CycloneDX/cyclonedx-python-lib), and
+does not publish an invalid one. **Probe SBOM** (`probe-sbom.yml`) writes
 the SBOM of a saved tree without building.
 
 ## Updates

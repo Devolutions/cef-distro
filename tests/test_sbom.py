@@ -1,4 +1,5 @@
-"""Checks the SPDX document scripts/sbom.py builds from README.chromium metadata."""
+"""Checks the SPDX document scripts/sbom.py builds from README.chromium metadata,
+and its CycloneDX form."""
 import json
 import os
 import re
@@ -21,6 +22,11 @@ try:
     VALIDATOR = True
 except ImportError:
     VALIDATOR = False
+try:
+    import cyclonedx.validation.json  # noqa: F401  pylint: disable=unused-import
+    CYCLONEDX_VALIDATOR = True
+except ImportError:
+    CYCLONEDX_VALIDATOR = False
 
 
 def is_spdx(token):
@@ -190,6 +196,115 @@ class SbomTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as exit_code:
             sbom.validate_main([path])
         self.assertEqual(exit_code.exception.code, 0)
+
+    def test_license_case(self):
+        # README.chromium files write some identifiers in lowercase; SPDX
+        # accepts them, but CycloneDX only takes its list's case.
+        self.assertEqual(sbom.normalize_license('mit AND bsd-3-clause AND unlicense AND blessing'),
+                         'MIT AND BSD-3-Clause AND Unlicense AND blessing')
+        self.assertEqual(sbom.normalize_license('gpl-2.0-only WITH autoconf-exception-2.0 AND MIT'),
+                         'GPL-2.0-only WITH Autoconf-exception-2.0 AND MIT')
+        self.assertEqual(sbom.normalize_license('LicenseRef-a-b AND Not-A-License'), 'LicenseRef-a-b AND Not-A-License')
+        self.assertEqual(sbom.normalize_license('mit AND MIT'), 'MIT')
+
+    def finished(self, dependencies):
+        source = os.path.join(self.temp.name, 'candidate.spdx.json')
+        output = os.path.join(self.temp.name, 'package.spdx.json')
+        with open(source, 'w', encoding='utf-8') as f:
+            json.dump(self.build(dependencies), f)
+        sbom.finish_main(['--input', source, '--output', output, '--package-file', 'cef.tar.bz2', '--sha256', '1' * 64])
+        return output
+
+    def cyclonedx(self, dependencies):
+        output = os.path.join(self.temp.name, 'package.cdx.json')
+        sbom.cyclonedx_main(['--input', self.finished(dependencies), '--output', output])
+        return output
+
+    CYCLONEDX_DEPENDENCIES = [
+        {'Name': 'zlib', 'dir': 'third_party/zlib', 'URL': 'https://github.com/madler/zlib', 'Version': '1.3.1',
+         'Revision': 'f' * 40, 'CPEPrefix': 'cpe:/a:zlib:zlib', 'License': 'Zlib', 'License File': []},
+        {'Name': 'ffmpeg', 'dir': 'third_party/ffmpeg', 'URL': 'https://git.ffmpeg.org/ffmpeg.git', 'Version': 'DEPS',
+         'License': 'mit, GPL-2.0-with-autoconf-exception, LGPL-2.1+', 'License File': []},
+        {'Name': 'custom', 'dir': 'third_party/custom', 'Version': '2.0',
+         'License': 'Custom, isc, GPL-2.0-with-autoconf-exception', 'License File': []},
+        {'Name': 'unlicensed', 'dir': 'third_party/unlicensed', 'License': '', 'License File': []},
+    ]
+
+    def test_cyclonedx(self):
+        for dependency in self.CYCLONEDX_DEPENDENCIES:
+            dependency['License File'] = [self.license]
+        with open(self.cyclonedx(self.CYCLONEDX_DEPENDENCIES), encoding='utf-8') as f:
+            text = f.read()
+        bom = json.loads(text)
+        self.assertEqual((bom['bomFormat'], bom['specVersion'], bom['version']), ('CycloneDX', '1.6', 1))
+        self.assertRegex(bom['serialNumber'], r'^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        metadata = bom['metadata']
+        self.assertEqual(metadata['timestamp'], '2026-11-30T00:00:00Z')
+        self.assertEqual(metadata['manufacturer'], {'name': 'owner'})
+        self.assertEqual([t['name'] for t in metadata['tools']['components']],
+                         ['cef-distro scripts/sbom.py', 'chromium tools/licenses/licenses.py'])
+        root = metadata['component']
+        self.assertEqual(root['name'], 'cef-156.0.31-linux-x64')
+        self.assertEqual(root['supplier'], {'name': 'owner'})
+        self.assertEqual(root['hashes'], [{'alg': 'SHA-256', 'content': '1' * 64}])
+        self.assertEqual(root['properties'], [{'name': 'cef-distro:package-file', 'value': 'cef.tar.bz2'}])
+
+        components = {c['bom-ref']: c for c in bom['components']}
+        self.assertEqual(len(components), len(bom['components']), 'bom-refs must be unique')
+        # The patches are CEF's and Chromium's pedigree, not a component.
+        self.assertNotIn('SPDXRef-Package-cef-distro-patches', components)
+        self.assertEqual(bom['dependencies'], [{'ref': root['bom-ref'], 'dependsOn': list(components)}])
+        cef, chromium = components['SPDXRef-Package-cef'], components['SPDXRef-Package-chromium']
+        for framework in (cef, chromium):
+            self.assertEqual(framework['type'], 'framework')
+            self.assertEqual(framework['pedigree']['patches'], [{'type': 'unofficial', 'diff': {
+                'url': 'https://github.com/owner/cef-distro/tree/' + 'a' * 40 + '/patches'}}])
+        self.assertEqual(cef['supplier'], {'name': 'Chromium Embedded Framework Authors'})
+        self.assertEqual(cef['externalReferences'][0], {
+            'type': 'vcs', 'url': 'git+https://bitbucket.org/chromiumembedded/cef.git@' + 'e' * 40})
+        self.assertEqual(chromium['cpe'], 'cpe:2.3:a:google:chrome:156.0.8078.100:*:*:*:*:*:*:*')
+
+        zlib = components['SPDXRef-Package-third-party-zlib']
+        self.assertEqual(zlib['version'], '1.3.1')
+        self.assertEqual(zlib['cpe'], 'cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*')
+        self.assertEqual(zlib['purl'], 'pkg:github/madler/zlib@' + 'f' * 40)
+        self.assertEqual(zlib['licenses'], [{'license': {'id': 'Zlib', 'acknowledgement': 'declared'}}])
+        self.assertEqual(zlib['externalReferences'], [{'type': 'distribution', 'url': 'https://github.com/madler/zlib'}])
+        # Several SPDX licenses stay one expression, in their SPDX case.
+        self.assertEqual(components['SPDXRef-Package-third-party-ffmpeg']['licenses'], [{
+            'expression': 'MIT AND GPL-2.0-only WITH Autoconf-exception-2.0 AND LGPL-2.1-or-later',
+            'acknowledgement': 'declared'}])
+        # With a LicenseRef, each license is listed: the LicenseRef with its
+        # name and text, and an exception, which only an expression can hold, by name.
+        custom = components['SPDXRef-Package-third-party-custom']['licenses']
+        self.assertEqual(custom[0]['license']['name'], 'Custom')
+        self.assertEqual(custom[0]['license']['text'], {'contentType': 'text/plain',
+                                                        'content': 'Copyright Example. All rights reserved.'})
+        self.assertEqual(custom[1:], [
+            {'license': {'id': 'ISC', 'acknowledgement': 'declared'}},
+            {'license': {'name': 'GPL-2.0-only WITH Autoconf-exception-2.0', 'acknowledgement': 'declared'}}])
+        self.assertNotIn('licenses', components['SPDXRef-Package-third-party-unlicensed'])
+
+        # Converting the same document again gives the same bytes.
+        with open(self.cyclonedx(self.CYCLONEDX_DEPENDENCIES), encoding='utf-8') as f:
+            self.assertEqual(f.read(), text)
+
+    @unittest.skipUnless(CYCLONEDX_VALIDATOR, 'cyclonedx-python-lib is not installed')
+    def test_valid_cyclonedx(self):
+        for dependency in self.CYCLONEDX_DEPENDENCIES:
+            dependency['License File'] = [self.license]
+        path = self.cyclonedx(self.CYCLONEDX_DEPENDENCIES)
+        self.assertEqual(sbom.cyclonedx_problems(path), [])
+        with self.assertRaises(SystemExit) as exit_code:
+            sbom.validate_main([path])
+        self.assertEqual(exit_code.exception.code, 0)
+        # A component whose license ID is outside the schema's list is refused.
+        with open(path, encoding='utf-8') as f:
+            bom = json.load(f)
+        bom['components'][0]['licenses'] = [{'license': {'id': 'mit'}}]
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(bom, f)
+        self.assertNotEqual(sbom.cyclonedx_problems(path), [])
 
     def test_same_input_same_output(self):
         dependency = {'Name': 'a', 'dir': 'third_party/a', 'License': 'MIT', 'License File': [self.license]}

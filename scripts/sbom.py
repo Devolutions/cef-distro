@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes an SPDX 2.3 SBOM for a finished CEF build.
+"""Writes an SPDX 2.3 SBOM for a finished CEF build, and its CycloneDX 1.6 form.
 
 Chromium's own tools/licenses/licenses.py finds the third-party directories the
 shipped GN target depends on and parses their README.chromium metadata, the
@@ -14,13 +14,16 @@ Usage: sbom.py --src <chromium/src> --out-dir <out/Release_GN_x64>
            --output <file>
        sbom.py finish --input <candidate SBOM> --output <file>
            --package-file <name.tar.gz> --sha256 <package checksum>
+       sbom.py cyclonedx --input <finished SBOM> --output <file>
        sbom.py validate <file>...
 
 `finish` turns a candidate's SBOM into the published one: it records the
 package file and its checksum, and applies the same identifier, license and
 supplier rules as a new build, so candidates built before a rule changed are
-published with it. `validate` checks documents with the SPDX project's
-spdx-tools.
+published with it. `cyclonedx` writes a finished SBOM as a CycloneDX 1.6
+document with the same content. `validate` checks SPDX documents with the SPDX
+project's spdx-tools, and CycloneDX documents (*.cdx.json) against the
+CycloneDX schema with cyclonedx-python-lib.
 """
 import argparse
 import json
@@ -28,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from urllib.parse import quote, unquote
 
 # README.chromium fields that licenses.py does not parse by default.
@@ -145,11 +149,30 @@ def purl(location, name, version, revision, directory):
     return None
 
 
+def spdx_ids():
+    """The SPDX license and exception identifiers in scripts/spdx-ids.txt, by
+    their lowercase form."""
+    if not hasattr(spdx_ids, 'cache'):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'spdx-ids.txt')
+        with open(path, encoding='utf-8') as f:
+            spdx_ids.cache = {line.lower(): line for line in f.read().splitlines()
+                              if line and not line.startswith('#')}
+    return spdx_ids.cache
+
+
+def canonical_term(term):
+    """A license term ("X" or "X WITH Y") with each listed identifier in its
+    SPDX case: README.chromium files write some in lowercase ("mit"), which
+    SPDX accepts but CycloneDX does not."""
+    return ' WITH '.join(spdx_ids().get(word.lower(), word) for word in term.split(' WITH '))
+
+
 def normalize_license(expression):
-    """Replaces deprecated SPDX identifiers in an AND list of licenses."""
+    """Replaces deprecated SPDX identifiers in an AND list of licenses and
+    writes the others in their SPDX case."""
     if not expression or expression == 'NOASSERTION':
         return expression
-    terms = [DEPRECATED_LICENSES.get(term.lower(), term) for term in expression.split(' AND ')]
+    terms = [canonical_term(DEPRECATED_LICENSES.get(term.lower(), term)) for term in expression.split(' AND ')]
     return ' AND '.join(dict.fromkeys(terms))
 
 
@@ -368,6 +391,140 @@ def build_document(dependencies, pins, target, revision, repository, created, is
     return to_json(finish(document.to_dict()))
 
 
+CYCLONEDX_VERSION = '1.6'
+
+
+def cyclonedx_entity(supplier):
+    """An SPDX supplier or creator ("Organization: X") as a CycloneDX
+    organizational entity."""
+    match = re.fullmatch(r'(?:Organization|Person): (.+)', supplier or '')
+    return {'name': match.group(1)} if match else None
+
+
+def cyclonedx_licenses(expression, extracted):
+    """A declared SPDX license expression as CycloneDX licenses. Without a
+    LicenseRef it stays one identifier or expression. CycloneDX cannot carry a
+    LicenseRef's text inside an expression, so a declaration with one lists
+    each license separately instead, the LicenseRef by its name and text; such
+    a list means every license applies, as Chromium's comma-separated License
+    field does. Only identifiers in scripts/spdx-ids.txt, the CycloneDX
+    schema's list, are given as IDs; any other is given as a name."""
+    if not expression or expression in ('NOASSERTION', 'NONE'):
+        return None
+    terms = expression.split(' AND ')
+    listed = spdx_ids()
+    if not any(term.startswith('LicenseRef-') for term in terms):
+        if len(terms) == 1 and terms[0] in listed.values():
+            return [{'license': {'id': terms[0], 'acknowledgement': 'declared'}}]
+        return [{'expression': expression, 'acknowledgement': 'declared'}]
+    licenses = []
+    for term in terms:
+        if term.startswith('LicenseRef-'):
+            info = extracted.get(term, {})
+            license = {'name': info.get('name') or term}
+            text = info.get('extractedText')
+            if text and text != 'NOASSERTION':
+                license['text'] = {'contentType': 'text/plain', 'content': text}
+        elif term in listed.values():
+            license = {'id': term}
+        else:
+            # "X WITH Y" is an expression, which a list of licenses cannot hold.
+            license = {'name': term}
+        license['acknowledgement'] = 'declared'
+        licenses.append({'license': license})
+    return licenses
+
+
+def cyclonedx_component(package, extracted, kind='library'):
+    """An SPDX package as a CycloneDX component."""
+    component = {'type': kind, 'bom-ref': package['SPDXID']}
+    supplier = cyclonedx_entity(package.get('supplier'))
+    if supplier:
+        component['supplier'] = supplier
+    component['name'] = package['name']
+    if package.get('versionInfo'):
+        component['version'] = package['versionInfo']
+    if package.get('comment'):
+        component['description'] = package['comment']
+    hashes = [{'alg': 'SHA-256', 'content': c['checksumValue']}
+              for c in package.get('checksums', []) if c['algorithm'] == 'SHA256']
+    if hashes:
+        component['hashes'] = hashes
+    licenses = cyclonedx_licenses(package.get('licenseDeclared'), extracted)
+    if licenses:
+        component['licenses'] = licenses
+    for ref in package.get('externalRefs', []):
+        if ref['referenceType'] == 'cpe23Type':
+            component.setdefault('cpe', ref['referenceLocator'])
+        elif ref['referenceType'] == 'purl':
+            component.setdefault('purl', ref['referenceLocator'])
+    references = []
+    location = package.get('downloadLocation', 'NOASSERTION')
+    if location not in ('NOASSERTION', 'NONE'):
+        references.append({'type': 'vcs' if location.startswith('git+') else 'distribution', 'url': location})
+    if package.get('homepage'):
+        references.append({'type': 'website', 'url': package['homepage']})
+    if references:
+        component['externalReferences'] = references
+    if package.get('packageFileName'):
+        component['properties'] = [{'name': 'cef-distro:package-file', 'value': package['packageFileName']}]
+    return component
+
+
+def to_cyclonedx(document):
+    """The CycloneDX 1.6 form of a finished SPDX document. The archive is the
+    BOM's own component and what it contains are its components; the patches
+    applied to CEF and Chromium become their pedigree. The serial number comes
+    from the document's namespace and the archive's checksum, so the same
+    document always gives the same bytes."""
+    packages = {p['SPDXID']: p for p in document['packages']}
+    extracted = {info['licenseId']: info for info in document.get('hasExtractedLicensingInfos', [])}
+    root_id = document['documentDescribes'][0]
+    relationships = document.get('relationships', [])
+    contained = [r['relatedSpdxElement'] for r in relationships
+                 if r['spdxElementId'] == root_id and r['relationshipType'] == 'CONTAINS']
+    patched = {}
+    for relationship in relationships:
+        if relationship['relationshipType'] == 'PATCH_APPLIED':
+            patched.setdefault(relationship['relatedSpdxElement'], []).append(packages[relationship['spdxElementId']])
+
+    root = packages[root_id]
+    checksum = next((c['checksumValue'] for c in root.get('checksums', [])), '')
+    creators = document['creationInfo']['creators']
+    metadata = {
+        'timestamp': document['creationInfo']['created'],
+        'lifecycles': [{'phase': 'build'}],
+        'tools': {'components': [{'type': 'application', 'name': c.removeprefix('Tool: ')}
+                                 for c in creators if c.startswith('Tool: ')]},
+    }
+    manufacturer = next((cyclonedx_entity(c) for c in creators if c.startswith('Organization: ')), None)
+    if manufacturer:
+        metadata['manufacturer'] = manufacturer
+    metadata['component'] = cyclonedx_component(root, extracted)
+
+    components = []
+    for element in contained:
+        kind = 'framework' if element in ('SPDXRef-Package-cef', 'SPDXRef-Package-chromium') else 'library'
+        component = cyclonedx_component(packages[element], extracted, kind)
+        patches = [{'type': 'unofficial', 'diff': {'url': f"{p['homepage']}/tree/{p['versionInfo']}/patches"}}
+                   for p in patched.get(element, []) if p.get('homepage') and p.get('versionInfo')]
+        if patches:
+            component['pedigree'] = {'patches': patches, 'notes': '; '.join(
+                f"Patched with {p['name']} at {p['versionInfo']}" for p in patched[element] if p.get('versionInfo'))}
+        components.append(component)
+
+    return {
+        '$schema': f'http://cyclonedx.org/schema/bom-{CYCLONEDX_VERSION}.schema.json',
+        'bomFormat': 'CycloneDX',
+        'specVersion': CYCLONEDX_VERSION,
+        'serialNumber': f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, document['documentNamespace'] + '#' + checksum)}",
+        'version': 1,
+        'metadata': metadata,
+        'components': components,
+        'dependencies': [{'ref': root_id, 'dependsOn': contained}],
+    }
+
+
 def checkout(src, directory):
     """The repository and commit of a dependency gclient checked out from
     Chromium's DEPS, which its README.chromium records only as "DEPS". The
@@ -450,26 +607,69 @@ def finish_main(argv):
     print(f'Wrote {args.output}: {summary(document)}')
 
 
-def validate_main(paths):
-    """Fails if spdx-tools finds any problem in one of the documents."""
+def cyclonedx_problems(path):
+    """Checks a CycloneDX document against its schema, and that its bom-refs
+    are unique and its dependencies name components, which the schema does
+    not check."""
+    from cyclonedx.schema import SchemaVersion  # pylint: disable=import-outside-toplevel
+    from cyclonedx.validation.json import JsonStrictValidator  # pylint: disable=import-outside-toplevel
+
+    with open(path, encoding='utf-8') as f:
+        text = f.read()
+    document = json.loads(text)
+    if document.get('specVersion') != CYCLONEDX_VERSION:
+        return [f"specVersion is {document.get('specVersion')!r}, not {CYCLONEDX_VERSION}"]
+    errors = JsonStrictValidator(SchemaVersion.V1_6).validate_str(text, all_errors=True)
+    problems = [str(error) for error in (errors or [])]
+    components = [document['metadata']['component']] + document.get('components', [])
+    refs = [c['bom-ref'] for c in components]
+    problems += [f'bom-ref {ref} is not unique' for ref in sorted({r for r in refs if refs.count(r) > 1})]
+    for dependency in document.get('dependencies', []):
+        for ref in [dependency['ref']] + dependency.get('dependsOn', []):
+            if ref not in refs:
+                problems.append(f'dependency {ref} names no component')
+    return problems
+
+
+def spdx_problems(path):
     from spdx_tools.spdx.parser.parse_anything import parse_file  # pylint: disable=import-outside-toplevel
     from spdx_tools.spdx.validation.document_validator import (  # pylint: disable=import-outside-toplevel
         validate_full_spdx_document)
 
+    return [message.validation_message for message in validate_full_spdx_document(parse_file(path))]
+
+
+def validate_main(paths):
+    """Fails if spdx-tools, or for *.cdx.json the CycloneDX schema, finds any
+    problem in one of the documents."""
     failed = False
     for path in paths:
-        messages = validate_full_spdx_document(parse_file(path))
-        for message in messages:
-            print(f'{path}: {message.validation_message}')
-        failed |= bool(messages)
-        if not messages:
+        problems = cyclonedx_problems(path) if path.endswith('.cdx.json') else spdx_problems(path)
+        for problem in problems:
+            print(f'{path}: {problem}')
+        failed |= bool(problems)
+        if not problems:
             print(f'{path}: valid')
     sys.exit(1 if failed else 0)
+
+
+def cyclonedx_main(argv):
+    parser = argparse.ArgumentParser(prog='sbom.py cyclonedx')
+    for name in ('input', 'output'):
+        parser.add_argument(f'--{name}', required=True)
+    args = parser.parse_args(argv)
+    with open(args.input, encoding='utf-8') as f:
+        bom = to_cyclonedx(finish(json.load(f)))
+    with open(args.output, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(to_json(bom))
+    print(f"Wrote {args.output}: {len(bom['components'])} components")
 
 
 def main():
     if sys.argv[1:2] == ['finish']:
         return finish_main(sys.argv[2:])
+    if sys.argv[1:2] == ['cyclonedx']:
+        return cyclonedx_main(sys.argv[2:])
     if sys.argv[1:2] == ['validate']:
         return validate_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])

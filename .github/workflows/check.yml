@@ -23,10 +23,11 @@ jobs:
           pwsh -File tests/test_runners.ps1
           pwsh -File tests/test_prune_seeds.ps1
           pwsh -File tests/test_upstream.ps1
-          # spdx-tools lets the SBOM tests validate a document as SPDX.
-          python3 -m venv "$RUNNER_TEMP/spdx"
-          "$RUNNER_TEMP/spdx/bin/pip" install --quiet spdx-tools==0.8.5
-          "$RUNNER_TEMP/spdx/bin/python" tests/test_sbom.py
+          # spdx-tools and cyclonedx-python-lib let the SBOM tests validate
+          # documents as SPDX and CycloneDX.
+          python3 -m venv "$RUNNER_TEMP/sbom"
+          "$RUNNER_TEMP/sbom/bin/pip" install --quiet spdx-tools==0.8.5 'cyclonedx-python-lib[json-validation]==11.12.0'
+          "$RUNNER_TEMP/sbom/bin/python" tests/test_sbom.py
       - name: Hosted runner capacity
         run: |
           df -h .
@@ -120,23 +121,31 @@ jobs:
 
           bash scripts/package.sh "$work/verified" '["linux-x64", "macos-arm64"]' "$work/release"
           (cd "$work/release" && sha256sum --check SHA256SUMS)
-          test "$(wc -l < "$work/release/SHA256SUMS")" -eq 6
+          test "$(wc -l < "$work/release/SHA256SUMS")" -eq 8
           for target in linux-x64 macos-arm64; do
             manifest="$work/release/manifest-$target.json"
             archive=$(jq -r .archive "$manifest")
             # The archive is published unchanged under CEF's name.
             cmp "$work/verified/$archive" "$work/release/$archive"
             sbom="cef-$upstream-$target.spdx.json"
-            jq -e --arg sbom "$sbom" '.status == "verified" and .sbom == $sbom and .candidate_sbom_sha256 == ("0" * 64)' "$manifest"
+            cyclonedx="cef-$upstream-$target.cdx.json"
+            jq -e --arg sbom "$sbom" --arg cyclonedx "$cyclonedx" '.status == "verified" and .sbom == $sbom and
+              .sbom_cyclonedx == $cyclonedx and .candidate_sbom_sha256 == ("0" * 64)' "$manifest"
             # The published SBOM names the archive and its checksum, and is valid SPDX.
             jq -e --arg file "$archive" --arg sha256 "$(jq -r .sha256 "$manifest")" '.packages[0].packageFileName == $file and
               .packages[0].checksums == [{algorithm: "SHA256", checksumValue: $sha256}] and
               .packages[0].supplier == "Organization: owner" and (.packages[1] | has("checksums") | not)' \
               "$work/release/$sbom"
+            # The CycloneDX SBOM has the same archive, file name and checksum.
+            jq -e --arg file "$archive" --arg sha256 "$(jq -r .sha256 "$manifest")" '.bomFormat == "CycloneDX" and
+              .metadata.component.hashes == [{alg: "SHA-256", content: $sha256}] and
+              .metadata.component.properties == [{name: "cef-distro:package-file", value: $file}] and
+              .metadata.component.supplier.name == "owner" and (.components | length) == 1' \
+              "$work/release/$cyclonedx"
           done
-          python3 -m venv "$RUNNER_TEMP/spdx"
-          "$RUNNER_TEMP/spdx/bin/pip" install --quiet spdx-tools==0.8.5
-          "$RUNNER_TEMP/spdx/bin/python" scripts/sbom.py validate "$work/release"/*.spdx.json
+          python3 -m venv "$RUNNER_TEMP/sbom"
+          "$RUNNER_TEMP/sbom/bin/pip" install --quiet spdx-tools==0.8.5 'cyclonedx-python-lib[json-validation]==11.12.0'
+          "$RUNNER_TEMP/sbom/bin/python" scripts/sbom.py validate "$work/release"/*.spdx.json "$work/release"/*.cdx.json
           # Packaging the same candidates again gives the same bytes.
           bash scripts/package.sh "$work/verified" '["linux-x64", "macos-arm64"]' "$work/again"
           diff -r "$work/release" "$work/again"

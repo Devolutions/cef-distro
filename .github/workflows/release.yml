@@ -121,9 +121,9 @@ jobs:
       - name: Validate SBOMs
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/spdx"
-          "$RUNNER_TEMP/spdx/bin/pip" install --quiet spdx-tools==0.8.5
-          "$RUNNER_TEMP/spdx/bin/python" scripts/sbom.py validate release/*.spdx.json
+          python3 -m venv "$RUNNER_TEMP/sbom"
+          "$RUNNER_TEMP/sbom/bin/pip" install --quiet spdx-tools==0.8.5 'cyclonedx-python-lib[json-validation]==11.12.0'
+          "$RUNNER_TEMP/sbom/bin/python" scripts/sbom.py validate release/*.spdx.json release/*.cdx.json
       # The metadata of every packaging, published or not, for review.
       - name: Upload release metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -139,6 +139,7 @@ jobs:
           subject-path: |
             release/*.tar.bz2
             release/*.spdx.json
+            release/*.cdx.json
             release/manifest-*.json
       - name: Publish release
         if: ${{ !inputs.dry-run }}
@@ -168,7 +169,7 @@ jobs:
           {
             echo "CEF \`$version\` with this repository's patches, built by run(s) $links; published from \`$GITHUB_SHA\`."
             echo
-            echo "Targets: $(echo "$TARGETS" | jq -r 'join(", ")'). Each \`cef_binary_${version}_<platform>_minimal.tar.bz2\` is CEF's standard minimal binary distribution, as CEF's \`make_distrib.py\` produced it from the patched sources, under CEF's own file name; a stock CEF distribution has the same name, so tell them apart by this release and its checksums. Each \`manifest-<target>.json\` records the repository commit, pins, patch blobs and the archive's SHA-256. Each \`cef-$upstream-<target>.spdx.json\` is the archive's SPDX 2.3 SBOM, validated with spdx-tools: CEF, Chromium and every third-party package the CEF library's GN target depends on, with versions, licenses, CPEs where Chromium's metadata records one with a version, and package URLs. \`SHA256SUMS\` lists every archive, SBOM and manifest, and each has a GitHub build provenance attestation: \`gh attestation verify <file> -R $GITHUB_REPOSITORY\`."
+            echo "Targets: $(echo "$TARGETS" | jq -r 'join(", ")'). Each \`cef_binary_${version}_<platform>_minimal.tar.bz2\` is CEF's standard minimal binary distribution, as CEF's \`make_distrib.py\` produced it from the patched sources, under CEF's own file name; a stock CEF distribution has the same name, so tell them apart by this release and its checksums. Each \`manifest-<target>.json\` records the repository commit, pins, patch blobs and the archive's SHA-256. Each \`cef-$upstream-<target>.spdx.json\` is the archive's SPDX 2.3 SBOM, validated with spdx-tools: CEF, Chromium and every third-party package the CEF library's GN target depends on, with versions, licenses, CPEs where Chromium's metadata records one with a version, and package URLs; \`cef-$upstream-<target>.cdx.json\` is the same SBOM in CycloneDX 1.6, validated against its schema. \`SHA256SUMS\` lists every archive, SBOM and manifest, and each has a GitHub build provenance attestation: \`gh attestation verify <file> -R $GITHUB_REPOSITORY\`."
             echo
             echo "CI verified the patch blobs, the pinned upstream checkouts, the 14 patched exports in libcef, and each archive's library architecture and essential files. Native CI loaded each library and checked the disabled-clipboard getters without initializing CEF."
             if ! echo "$TARGETS" | jq -e 'any(.[]; startswith("macos-"))' >/dev/null; then

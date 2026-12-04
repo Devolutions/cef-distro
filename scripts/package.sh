@@ -5,8 +5,10 @@
 # and library architecture. The candidate's SPDX SBOM is finished by
 # scripts/sbom.py and published beside it as
 # cef-<upstream version>-<target>.spdx.json, naming the archive and its
-# SHA-256. Each manifest-<target>.json gains its SBOM and the status
-# "verified"; SHA256SUMS lists every archive, SBOM and manifest.
+# SHA-256, with the same content in CycloneDX as
+# cef-<upstream version>-<target>.cdx.json. Each manifest-<target>.json gains
+# both SBOMs and the status "verified"; SHA256SUMS lists every archive, SBOM
+# and manifest.
 #
 # Usage: package.sh <verified> <targets json> <output>
 #   verified: publish.ps1 output (candidate archives, manifest-<target>.json
@@ -89,12 +91,18 @@ for target in $(echo "$targets" | jq -r '.[]'); do
   python3 "$scripts/sbom.py" finish --input "$verified/sbom-$target.spdx.json" \
     --output "$output/$sbom" --package-file "$archive_name" --sha256 "$sha256"
   sbom_sha256=$(sha256sum "$output/$sbom" | cut -d' ' -f1)
+  cyclonedx="cef-$upstream-$target.cdx.json"
+  python3 "$scripts/sbom.py" cyclonedx --input "$output/$sbom" --output "$output/$cyclonedx"
+  cyclonedx_sha256=$(sha256sum "$output/$cyclonedx" | cut -d' ' -f1)
   # The SBOM before finishing is not published, so it is kept only as a checksum.
   jq --arg sbom "$sbom" --arg sbom_sha256 "$sbom_sha256" \
-    '. + {status: "verified", candidate_sbom_sha256: .sbom_sha256, sbom: $sbom, sbom_sha256: $sbom_sha256}' \
+    --arg cyclonedx "$cyclonedx" --arg cyclonedx_sha256 "$cyclonedx_sha256" \
+    '. + {status: "verified", candidate_sbom_sha256: .sbom_sha256, sbom: $sbom, sbom_sha256: $sbom_sha256,
+      sbom_cyclonedx: $cyclonedx, sbom_cyclonedx_sha256: $cyclonedx_sha256}' \
     "$manifest" > "$output/manifest-$target.json"
   echo "$sha256  $archive_name" >> "$output/SHA256SUMS"
   echo "$sbom_sha256  $sbom" >> "$output/SHA256SUMS"
+  echo "$cyclonedx_sha256  $cyclonedx" >> "$output/SHA256SUMS"
   echo "$(sha256sum "$output/manifest-$target.json" | cut -d' ' -f1)  manifest-$target.json" >> "$output/SHA256SUMS"
   echo "$target: $archive_name ($(du -h "$output/$archive_name" | cut -f1))"
 done
