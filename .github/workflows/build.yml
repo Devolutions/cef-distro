@@ -194,9 +194,20 @@ jobs:
           path: ${{ env.CEF_WIN_TOOLCHAIN_DIR }}
           key: ${{ steps.wintc.outputs.key }}
 
+      # Downloads can stall; see "Restore the Siso cache" below.
+      - name: Retry restoring the Windows toolchain package
+        id: restore-wintc-retry
+        if: env.CEF_WIN_TOOLCHAIN_DIR && steps.restore-wintc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_WIN_TOOLCHAIN_DIR }}
+          key: ${{ steps.wintc.outputs.key }}
+
       - name: Package the Windows toolchain
         id: package-wintc
-        if: env.CEF_WIN_TOOLCHAIN_DIR && steps.restore-wintc.outputs.cache-hit != 'true'
+        if: env.CEF_WIN_TOOLCHAIN_DIR && steps.restore-wintc.outputs.cache-hit != 'true' && steps.restore-wintc-retry.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           if (Test-Path -LiteralPath $env:CEF_WIN_TOOLCHAIN_DIR) { Remove-Item -LiteralPath $env:CEF_WIN_TOOLCHAIN_DIR -Recurse -Force }
@@ -224,6 +235,13 @@ jobs:
 
       # The cache is scoped to the branch, which also reads master's; other
       # branches cannot replace what master builds restore.
+      #
+      # WarpBuild's restore downloads the archive in 4 MiB parts, each given
+      # 30 s and 5 retries, and some downloads stall on their last parts until
+      # it gives up after about 3 minutes and reports a miss. A fresh attempt
+      # usually succeeds, and each costs far less than building without the
+      # cache, so up to four are made. Where no cache exists, each attempt
+      # only looks it up.
       - name: Restore the Siso cache
         id: restore-cache
         if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true'
@@ -235,7 +253,6 @@ jobs:
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: siso-${{ matrix.target }}-
 
-      # A download can stall short of the end; the action then reports a miss.
       - name: Retry restoring the Siso cache
         id: restore-cache-retry
         if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true' && steps.restore-cache.outputs.cache-matched-key == ''
@@ -247,16 +264,41 @@ jobs:
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: siso-${{ matrix.target }}-
 
+      - name: Retry restoring the Siso cache again
+        id: restore-cache-retry-2
+        if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true' && steps.restore-cache.outputs.cache-matched-key == '' && steps.restore-cache-retry.outputs.cache-matched-key == ''
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_SISO_CACHE }}
+          key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: siso-${{ matrix.target }}-
+
+      - name: Retry restoring the Siso cache a last time
+        id: restore-cache-retry-3
+        if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true' && steps.restore-cache.outputs.cache-matched-key == '' && steps.restore-cache-retry.outputs.cache-matched-key == '' && steps.restore-cache-retry-2.outputs.cache-matched-key == ''
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_SISO_CACHE }}
+          key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: siso-${{ matrix.target }}-
+
       - name: Start the Siso cache server
+        id: siso-start
         if: env.CEF_SISO_CACHE
         shell: bash
         env:
-          RESTORED: ${{ (steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key) != '' }}
+          RESTORED_KEY: ${{ steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key || steps.restore-cache-retry-2.outputs.cache-matched-key || steps.restore-cache-retry-3.outputs.cache-matched-key }}
         run: |
+          echo "restored-key=$RESTORED_KEY" >> "$GITHUB_OUTPUT"
+          restored=false; [ -z "$RESTORED_KEY" ] || restored=true
           if [ "$RUNNER_OS" = Windows ]; then
-            pwsh -NoProfile -File scripts/siso-cache.ps1 start "$CEF_SISO_CACHE" "$RESTORED"
+            pwsh -NoProfile -File scripts/siso-cache.ps1 start "$CEF_SISO_CACHE" "$restored"
           else
-            scripts/siso-cache.sh start "$CEF_SISO_CACHE" "$RESTORED"
+            scripts/siso-cache.sh start "$CEF_SISO_CACHE" "$restored"
           fi
 
       - name: Find the newest seed
@@ -341,7 +383,7 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          RESTORED: ${{ steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key || 'none' }}
+          RESTORED: ${{ steps.siso-start.outputs.restored-key || 'none' }}
         run: |
           set -euo pipefail
           {
@@ -375,12 +417,12 @@ jobs:
       # Only the newest cache is ever restored; the one this build started from
       # now only costs storage.
       - name: Delete the Siso cache this build started from
-        if: steps.save-cache.outcome == 'success' && (steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key) != ''
+        if: steps.save-cache.outcome == 'success' && steps.siso-start.outputs.restored-key != ''
         continue-on-error: true
         uses: WarpBuilds/cache@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
-          key: ${{ steps.restore-cache.outputs.cache-matched-key || steps.restore-cache-retry.outputs.cache-matched-key }}
+          key: ${{ steps.siso-start.outputs.restored-key }}
           delete-cache: true
 
       - name: Create minimal distribution, SBOM and verify patched exports

@@ -151,8 +151,10 @@ incremental). The release runs only when every target succeeds.
    and 3.3 GB), and caches the package per image version. With `CEF_WIN_TOOLCHAIN`
    set to its hash, `build/vs_toolchain.py` installs and builds with it in
    place of the toolchain Chromium pins (`GYP_MSVS_HASH_<hash>`,
-   `DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL`). A restore that fails twice builds
-   from an empty cache.
+   `DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL`). WarpBuild's restore sometimes
+   stalls on an archive's last parts and gives up after about 3 minutes, so
+   the job tries up to four times (twice for the toolchain package) before
+   building from an empty cache (or packaging the toolchain again).
 6. The **release** workflow (`release.yml`) first checks that each patched
    library loads on a native runner. It checks every candidate's checksum and
    that its manifest carries this checkout's pins and patch blobs and matches
