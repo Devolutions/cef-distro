@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Turns verified candidates into release assets. Each candidate's archive is
-# the unmodified CEF --minimal binary distribution make_distrib.py produced,
-# published as it is under CEF's own file name; this checks its name, layout
-# and library architecture. The candidate's SPDX SBOM is finished by
-# scripts/sbom.py and published beside it as
+# the unmodified CEF --minimal binary distribution make_distrib.py produced
+# (cef_binary_<CEF version>_<platform>_minimal.tar.gz); this checks its name,
+# layout and library architecture and publishes its bytes unchanged as
+# cef-<upstream version>-<target>.tar.gz. The candidate's SPDX SBOM is
+# finished by scripts/sbom.py and published beside it as
 # cef-<upstream version>-<target>.spdx.json, naming the archive and its
 # SHA-256, with the same content in CycloneDX as
-# cef-<upstream version>-<target>.cdx.json. Each manifest-<target>.json gains
-# both SBOMs and the status "verified"; SHA256SUMS lists every archive, SBOM
-# and manifest.
+# cef-<upstream version>-<target>.cdx.json. Each manifest-<target>.json names
+# the published archive in "archive" and CEF's name for it in
+# "distrib_archive", and gains both SBOMs and the status "verified";
+# SHA256SUMS lists every archive, SBOM and manifest.
 #
 # Usage: package.sh <verified> <targets json> <output>
 #   verified: publish.ps1 output (candidate archives, manifest-<target>.json
@@ -42,17 +44,18 @@ for target in $(echo "$targets" | jq -r '.[]'); do
     *) echo "Unsupported target: $target" >&2; exit 1 ;;
   esac
   manifest="$verified/manifest-$target.json"
-  archive_name=$(jq -er .archive "$manifest")
-  archive="$verified/$archive_name"
+  distrib_name=$(jq -er .archive "$manifest")
+  archive="$verified/$distrib_name"
   root="cef_binary_${version}_${platform}_minimal"
-  if [ "$archive_name" != "$root.tar.bz2" ]; then
-    echo "$target: expected $root.tar.bz2, got $archive_name" >&2
+  if [ "$distrib_name" != "$root.tar.gz" ]; then
+    echo "$target: expected $root.tar.gz, got $distrib_name" >&2
     exit 1
   fi
+  archive_name="cef-$upstream-$target.tar.gz"
 
   # The distribution's essential files (regular files; the macOS framework can
   # reach them through its Versions symlinks), and a library built for the target.
-  tar -tvjf "$archive" > "$work/list"
+  tar -tvzf "$archive" > "$work/list"
   regular() {  # regular() <path prefix> <path suffix>: the regular files between them
     awk -v prefix="$root/$1" -v suffix="$2" 'substr($0, 1, 1) == "-" {
       start = index($0, " " prefix); if (!start) next
@@ -67,16 +70,16 @@ for target in $(echo "$targets" | jq -r '.[]'); do
   for entry in include/cef_app.h CMakeLists.txt "${essentials[@]}"; do
     case "$entry" in *:*) prefix=${entry%%:*} suffix=${entry#*:} ;; *) prefix=$entry suffix='' ;; esac
     if [ -z "$(regular "$prefix" "$suffix")" ]; then
-      echo "$target: $archive_name has no regular file $root/${entry/:/...}" >&2
+      echo "$target: $distrib_name has no regular file $root/${entry/:/...}" >&2
       exit 1
     fi
   done
   mapfile -t binaries < <(regular "$(dirname "$library")/" "/$(basename "$library")")
   if [ "${#binaries[@]}" -ne 1 ]; then
-    echo "$target: expected one $(basename "$library") in $archive_name, found ${#binaries[@]}" >&2
+    echo "$target: expected one $(basename "$library") in $distrib_name, found ${#binaries[@]}" >&2
     exit 1
   fi
-  tar -xjf "$archive" -C "$work" "${binaries[0]}"
+  tar -xzf "$archive" -C "$work" "${binaries[0]}"
   file -b "$work/${binaries[0]}" | tee /dev/stderr | grep -iE "$expected" >/dev/null
   rm -rf -- "${work:?}/$root"
 
@@ -95,14 +98,15 @@ for target in $(echo "$targets" | jq -r '.[]'); do
   python3 "$scripts/sbom.py" cyclonedx --input "$output/$sbom" --output "$output/$cyclonedx"
   cyclonedx_sha256=$(sha256sum "$output/$cyclonedx" | cut -d' ' -f1)
   # The SBOM before finishing is not published, so it is kept only as a checksum.
-  jq --arg sbom "$sbom" --arg sbom_sha256 "$sbom_sha256" \
+  jq --arg archive "$archive_name" --arg sbom "$sbom" --arg sbom_sha256 "$sbom_sha256" \
     --arg cyclonedx "$cyclonedx" --arg cyclonedx_sha256 "$cyclonedx_sha256" \
-    '. + {status: "verified", candidate_sbom_sha256: .sbom_sha256, sbom: $sbom, sbom_sha256: $sbom_sha256,
+    '. + {status: "verified", archive: $archive, distrib_archive: .archive,
+      candidate_sbom_sha256: .sbom_sha256, sbom: $sbom, sbom_sha256: $sbom_sha256,
       sbom_cyclonedx: $cyclonedx, sbom_cyclonedx_sha256: $cyclonedx_sha256}' \
     "$manifest" > "$output/manifest-$target.json"
   echo "$sha256  $archive_name" >> "$output/SHA256SUMS"
   echo "$sbom_sha256  $sbom" >> "$output/SHA256SUMS"
   echo "$cyclonedx_sha256  $cyclonedx" >> "$output/SHA256SUMS"
   echo "$(sha256sum "$output/manifest-$target.json" | cut -d' ' -f1)  manifest-$target.json" >> "$output/SHA256SUMS"
-  echo "$target: $archive_name ($(du -h "$output/$archive_name" | cut -f1))"
+  echo "$target: $archive_name from $distrib_name ($(du -h "$output/$archive_name" | cut -f1))"
 done

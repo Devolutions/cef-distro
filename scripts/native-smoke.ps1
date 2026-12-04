@@ -50,10 +50,10 @@ if ($platform -cne $actualPlatform -or $arch -cne $actualArch) {
     throw "Native runner required for $Target, got $actualPlatform-$actualArch"
 }
 $archivePath = (Resolve-Path -LiteralPath $Archive).Path
-if (-not $archivePath.EndsWith('.tar.bz2', [StringComparison]::Ordinal)) {
+if (-not $archivePath.EndsWith('.tar.gz', [StringComparison]::Ordinal)) {
     throw "Unexpected archive name: $archivePath"
 }
-$root = [IO.Path]::GetFileName($archivePath).Substring(0, [IO.Path]::GetFileName($archivePath).Length - 8)
+$root = [IO.Path]::GetFileName($archivePath).Substring(0, [IO.Path]::GetFileName($archivePath).Length - '.tar.gz'.Length)
 $entries = & tar -tf $archivePath
 if ($LASTEXITCODE -ne 0) { throw "Cannot list archive: $archivePath" }
 foreach ($entry in $entries) {

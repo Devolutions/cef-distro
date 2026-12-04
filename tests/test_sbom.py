@@ -212,7 +212,7 @@ class SbomTest(unittest.TestCase):
         output = os.path.join(self.temp.name, 'package.spdx.json')
         with open(source, 'w', encoding='utf-8') as f:
             json.dump(self.build(dependencies), f)
-        sbom.finish_main(['--input', source, '--output', output, '--package-file', 'cef.tar.bz2', '--sha256', '1' * 64])
+        sbom.finish_main(['--input', source, '--output', output, '--package-file', 'cef.tar.gz', '--sha256', '1' * 64])
         return output
 
     def cyclonedx(self, dependencies):
@@ -247,7 +247,7 @@ class SbomTest(unittest.TestCase):
         self.assertEqual(root['name'], 'cef-156.0.31-linux-x64')
         self.assertEqual(root['supplier'], {'name': 'owner'})
         self.assertEqual(root['hashes'], [{'alg': 'SHA-256', 'content': '1' * 64}])
-        self.assertEqual(root['properties'], [{'name': 'cef-distro:package-file', 'value': 'cef.tar.bz2'}])
+        self.assertEqual(root['properties'], [{'name': 'cef-distro:package-file', 'value': 'cef.tar.gz'}])
 
         components = {c['bom-ref']: c for c in bom['components']}
         self.assertEqual(len(components), len(bom['components']), 'bom-refs must be unique')

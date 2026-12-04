@@ -80,8 +80,8 @@ jobs:
           upstream=${version%%+*}
           mkdir -p "$work/verified"
           candidate() {  # candidate <target> <archive root>: archive it with a manifest and an SBOM
-            tar -C "$work/src" -cjf "$work/verified/$2.tar.bz2" "$2"
-            jq -n --arg archive "$2.tar.bz2" --arg sha256 "$(sha256sum "$work/verified/$2.tar.bz2" | cut -d' ' -f1)" \
+            tar -C "$work/src" -czf "$work/verified/$2.tar.gz" "$2"
+            jq -n --arg archive "$2.tar.gz" --arg sha256 "$(sha256sum "$work/verified/$2.tar.gz" | cut -d' ' -f1)" \
               '{status: "draft-unvalidated", archive: $archive, sha256: $sha256, sbom: "sbom.spdx.json", sbom_sha256: ("0" * 64)}' \
               > "$work/verified/manifest-$1.json"
             jq -n --arg target "$1" '{spdxVersion: "SPDX-2.3", dataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT",
@@ -125,8 +125,10 @@ jobs:
           for target in linux-x64 macos-arm64; do
             manifest="$work/release/manifest-$target.json"
             archive=$(jq -r .archive "$manifest")
-            # The archive is published unchanged under CEF's name.
-            cmp "$work/verified/$archive" "$work/release/$archive"
+            # The archive is CEF's, published unchanged under this release's name.
+            test "$archive" = "cef-$upstream-$target.tar.gz"
+            cmp "$work/verified/$(jq -r .distrib_archive "$manifest")" "$work/release/$archive"
+            test ! -e "$work/release/$(jq -r .distrib_archive "$manifest")"
             sbom="cef-$upstream-$target.spdx.json"
             cyclonedx="cef-$upstream-$target.cdx.json"
             jq -e --arg sbom "$sbom" --arg cyclonedx "$cyclonedx" '.status == "verified" and .sbom == $sbom and

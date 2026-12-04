@@ -160,12 +160,14 @@ incremental). The release runs only when every target succeeds.
    that its manifest carries this checkout's pins and patch blobs and matches
    the archive actually smoke-tested. `scripts/package.sh` checks each
    archive's name, essential files and library architecture and publishes it
-   unchanged. It then publishes a release tagged `v<upstream version>`, such
+   unchanged as `cef-<upstream version>-<target>.tar.gz`. It then publishes a release tagged `v<upstream version>`, such
    as `v156.0.31`; a later release of the same upstream version, after a patch
    change, is tagged `v156.0.31-2`, `-3` and so on. `v156.0.31` carries
-   packages exported for cef-rs (`cef-<version>-<target>.tar.gz`); later
-   releases carry the CEF distributions themselves, as did the older
-   `cef-<version>-patched.<n>` releases. A release missing any of the six
+   packages exported for cef-rs (`cef-<version>-<target>.tar.gz`, with a
+   `package` entry in their manifests); later releases carry the CEF
+   distributions themselves, as did the older `cef-<version>-patched.<n>`
+   releases, under CEF's name as `.tar.bz2` up to `v156.0.32` and as
+   `cef-<upstream version>-<target>.tar.gz` since. A release missing any of the six
    targets is marked as a prerelease.
    Dispatch **Publish release** directly
    with a JSON list of run IDs to assemble targets built by different runs
@@ -194,13 +196,16 @@ The directory must not already exist; it is never cleaned or reused.
 
 Each release contains, per target:
 
-- `cef_binary_<cef version>_<platform>_minimal.tar.bz2`: CEF's standard
-  minimal binary distribution, exactly as CEF's `make_distrib.py` produced it
-  from the patched sources, under CEF's own file name. A stock CEF
-  distribution has the same name, so identify a patched one by its release and
-  checksum, never by its name, CEF's API hash or its version.
+- `cef-<upstream version>-<target>.tar.gz`: CEF's standard minimal binary
+  distribution, exactly as CEF's `make_distrib.py` produced it from the patched
+  sources as `cef_binary_<cef version>_<platform>_minimal.tar.gz`; its
+  top-level directory keeps that name, as does a stock CEF distribution, so
+  identify a patched one by its release and checksum, never by that name,
+  CEF's API hash or its version. cef-rs's `export-cef-dir` reads only a
+  `.tar.bz2` under CEF's name, so recompress the archive under that name first.
 - `manifest-<target>.json`: the upstream pins, repository commit, patch
   identities, the archive's SHA-256 and its SBOMs, with the status `verified`.
+  `archive` is the published file and `distrib_archive` CEF's name for it.
 - `cef-<upstream version>-<target>.spdx.json`: the archive's SBOM in SPDX 2.3.
 - `cef-<upstream version>-<target>.cdx.json`: the same SBOM in CycloneDX 1.6.
 
@@ -208,7 +213,7 @@ Each release contains, per target:
 a GitHub build provenance attestation:
 
 ```sh
-gh attestation verify cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_linux64_minimal.tar.bz2 -R Devolutions/cef-distro
+gh attestation verify cef-156.0.33-linux-x64.tar.gz -R Devolutions/cef-distro
 ```
 
 Use the archive as any CEF binary distribution. CI checks the packaging with

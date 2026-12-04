@@ -10,7 +10,7 @@ function Set-CefBuildEnvironment([string]$Directory, [string]$Target) {
     $depotTools = Join-Path $Directory 'depot_tools'
     $env:PATH = "$depotTools$([IO.Path]::PathSeparator)$env:PATH"
     $env:GN_OUT_CONFIGS = "Release_GN_$arch"
-    $env:CEF_ARCHIVE_FORMAT = 'tar.bz2'
+    $env:CEF_ARCHIVE_FORMAT = 'tar.gz'
     $env:DEPOT_TOOLS_UPDATE = '0'
     $gn = @('is_official_build=true', 'use_thin_lto=false', 'chrome_pgo_phase=0', 'symbol_level=0')
     # With a cache-only REAPI backend, Siso reuses earlier results of the steps

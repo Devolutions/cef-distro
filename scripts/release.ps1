@@ -89,13 +89,13 @@ $suffixes = @{
     'macos-x64' = 'macosx64'; 'macos-arm64' = 'macosarm64'
     'windows-x64' = 'windows64'; 'windows-arm64' = 'windowsarm64'
 }
-$name = "cef_binary_$($CefPins.cef_version)_$($suffixes["$Platform-$Arch"])_minimal.tar.bz2"
+$name = "cef_binary_$($CefPins.cef_version)_$($suffixes["$Platform-$Arch"])_minimal.tar.gz"
 $archive = Join-Path $Build 'chromium' 'src' 'cef' 'binary_distrib' $name
 if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
     throw "Expected standard-named minimal archive: $archive"
 }
 $archive = (Resolve-Path -LiteralPath $archive).ProviderPath
-$root = $name.Substring(0, $name.Length - 8)
+$root = $name.Substring(0, $name.Length - '.tar.gz'.Length)
 $library = @{ linux = 'libcef.so'; windows = 'libcef.dll'; macos = 'Chromium Embedded Framework' }[$Platform]
 $entries = @(& tar -tf $archive)
 if ($LASTEXITCODE -ne 0) { throw "Cannot list archive: $archive" }

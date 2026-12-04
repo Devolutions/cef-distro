@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Path $root | Out-Null
 function New-TestCandidate([string]$Source, [string]$Target) {
     $directory = Join-Path $Source "candidate-$Target"
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
-    $archive = Join-Path $directory "cef_binary_${Target}_minimal.tar.bz2"
+    $archive = Join-Path $directory "cef_binary_${Target}_minimal.tar.gz"
     [System.IO.File]::WriteAllText($archive, $Target)
     $platform, $arch = $Target.Split('-')
     $sbom = Join-Path $directory 'sbom.spdx.json'

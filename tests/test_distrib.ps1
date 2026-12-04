@@ -21,7 +21,7 @@ try {
             $global:CefTestCapturedArguments -cnotcontains '--ninja-build' -or
             $global:CefTestCapturedArguments -cnotcontains "--output-dir=$(Join-Path $temp 'chromium' 'src' 'cef' 'binary_distrib')" -or
             $env:GN_OUT_CONFIGS -cne "Release_GN_$arch" -or
-            $env:CEF_ARCHIVE_FORMAT -cne 'tar.bz2') {
+            $env:CEF_ARCHIVE_FORMAT -cne 'tar.gz') {
             throw "Incorrect distribution invocation for $platform-$arch"
         }
         if (($platform -ne 'linux') -ne ($global:CefTestCapturedArguments -ccontains '--no-symbols')) {

@@ -29,14 +29,14 @@ function Assert-Fails([scriptblock]$Action, [string]$Expected) {
 try {
     $build = Join-Path $temp 'build'
     $directory = Join-Path $build 'chromium' 'src' 'cef' 'binary_distrib'
-    $name = "cef_binary_$($CefPins.cef_version)_linux64_minimal.tar.bz2"
+    $name = "cef_binary_$($CefPins.cef_version)_linux64_minimal.tar.gz"
     $archive = Join-Path $directory $name
     $tree = Join-Path $temp 'tree'
-    $root = $name.Substring(0, $name.Length - 8)
+    $root = $name.Substring(0, $name.Length - '.tar.gz'.Length)
     $library = Join-Path $tree $root 'Release' 'libcef.so'
     New-Item -ItemType Directory -Force -Path (Split-Path $library -Parent), $directory | Out-Null
     [IO.File]::WriteAllText($library, 'lib')
-    & tar -cjf $archive -C $tree $root
+    & tar -czf $archive -C $tree $root
     if ($LASTEXITCODE -ne 0) { throw 'Cannot create fixture archive' }
     $sbom = Join-Path $temp 'sbom.spdx.json'
     [IO.File]::WriteAllText($sbom, '{"spdxVersion": "SPDX-2.3", "packages": [{"SPDXID": "a"}, {"SPDXID": "b"}]}')
@@ -66,7 +66,7 @@ try {
     } 'Missing patched exports'
     New-Item -ItemType Directory -Force -Path (Join-Path $tree 'other' 'Release') | Out-Null
     [IO.File]::WriteAllText((Join-Path $tree 'other' 'Release' 'libcef.so'), 'lib')
-    & tar -cjf $archive -C $tree 'other'
+    & tar -czf $archive -C $tree 'other'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot create bad fixture archive' }
     Assert-Fails {
         & $release -Build $build -Output (Join-Path $temp 'unsafe') -Platform linux -Arch x64 -Revision ('a' * 40) -Sbom $sbom
