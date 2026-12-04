@@ -137,8 +137,9 @@ incremental). The release runs only when every target succeeds.
    independent builds from empty caches also produced identical caches. The
    steps Chromium never caches (mojom generators, lint, Rust rlibs, nasm) take
    about 2 CPU hours. The cache holds up to 30 GB, least recently used
-   entries evicted first, and saves as about 1.7 GB per CEF version; each
-   build deletes the one it started from. The job summary counts cache hits
+   entries evicted first, and saves as about 1.7 GB per CEF version; once
+   a build saves its own, it deletes the newest one it found when it
+   started, even if it could not download it. The job summary counts cache hits
    (`scripts/siso-metrics.py`) and gives the SHA-256 of the built CEF library,
    which a warm build should reproduce. On macOS, links always run locally
    (Chromium does not support remote links there), as `libcef` does on Linux.

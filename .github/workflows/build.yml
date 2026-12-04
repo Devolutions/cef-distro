@@ -242,6 +242,22 @@ jobs:
       # usually succeeds, and each costs far less than building without the
       # cache, so up to four are made. Where no cache exists, each attempt
       # only looks it up.
+      #
+      # The newest cache is first only looked up, so that once this build saves
+      # its own, the one it replaces is deleted even if no attempt managed to
+      # download it, or the build did not reuse it.
+      - name: Find the Siso cache
+        id: find-cache
+        if: env.CEF_SISO_CACHE
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        with:
+          path: ${{ env.CEF_SISO_CACHE }}
+          key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: siso-${{ matrix.target }}-
+          lookup-only: true
+
       - name: Restore the Siso cache
         id: restore-cache
         if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true'
@@ -414,15 +430,15 @@ jobs:
           path: ${{ env.CEF_SISO_CACHE }}
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # Only the newest cache is ever restored; the one this build started from
+      # Only the newest cache is ever restored; the one this build's replaces
       # now only costs storage.
-      - name: Delete the Siso cache this build started from
-        if: steps.save-cache.outcome == 'success' && steps.siso-start.outputs.restored-key != ''
+      - name: Delete the Siso cache this build replaces
+        if: steps.save-cache.outcome == 'success' && steps.find-cache.outputs.cache-matched-key != ''
         continue-on-error: true
         uses: WarpBuilds/cache@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
-          key: ${{ steps.siso-start.outputs.restored-key }}
+          key: ${{ steps.find-cache.outputs.cache-matched-key }}
           delete-cache: true
 
       - name: Create minimal distribution, SBOM and verify patched exports
