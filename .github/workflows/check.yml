@@ -125,9 +125,14 @@ jobs:
           for target in linux-x64 macos-arm64; do
             manifest="$work/release/manifest-$target.json"
             archive=$(jq -r .archive "$manifest")
-            # The archive is CEF's, published unchanged under this release's name.
-            test "$archive" = "cef-$upstream-$target.tar.gz"
-            cmp "$work/verified/$(jq -r .distrib_archive "$manifest")" "$work/release/$archive"
+            # The archive holds CEF's tar unchanged, compressed with xz under this release's name.
+            distrib="$work/verified/$(jq -r .distrib_archive "$manifest")"
+            test "$archive" = "cef-$upstream-$target.tar.xz"
+            cmp <(gzip -dc "$distrib") <(xz -dc "$work/release/$archive")
+            jq -e --arg sha256 "$(sha256sum "$work/release/$archive" | cut -d' ' -f1)" \
+              --arg distrib_sha256 "$(sha256sum "$distrib" | cut -d' ' -f1)" \
+              --arg tar_sha256 "$(gzip -dc "$distrib" | sha256sum | cut -d' ' -f1)" \
+              '.sha256 == $sha256 and .distrib_sha256 == $distrib_sha256 and .tar_sha256 == $tar_sha256' "$manifest"
             test ! -e "$work/release/$(jq -r .distrib_archive "$manifest")"
             sbom="cef-$upstream-$target.spdx.json"
             cyclonedx="cef-$upstream-$target.cdx.json"

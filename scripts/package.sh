@@ -2,15 +2,17 @@
 # Turns verified candidates into release assets. Each candidate's archive is
 # the unmodified CEF --minimal binary distribution make_distrib.py produced
 # (cef_binary_<CEF version>_<platform>_minimal.tar.gz); this checks its name,
-# layout and library architecture and publishes its bytes unchanged as
-# cef-<upstream version>-<target>.tar.gz. The candidate's SPDX SBOM is
-# finished by scripts/sbom.py and published beside it as
-# cef-<upstream version>-<target>.spdx.json, naming the archive and its
+# layout and library architecture and publishes the same tar, byte for byte,
+# compressed with xz as cef-<upstream version>-<target>.tar.xz
+# (make_distrib.py writes tar archives only with gzip or bzip2). The
+# candidate's SPDX SBOM is finished by scripts/sbom.py and published beside it
+# as cef-<upstream version>-<target>.spdx.json, naming the archive and its
 # SHA-256, with the same content in CycloneDX as
 # cef-<upstream version>-<target>.cdx.json. Each manifest-<target>.json names
-# the published archive in "archive" and CEF's name for it in
-# "distrib_archive", and gains both SBOMs and the status "verified";
-# SHA256SUMS lists every archive, SBOM and manifest.
+# the published archive and its SHA-256 in "archive" and "sha256", CEF's
+# archive in "distrib_archive" and "distrib_sha256", and the tar both contain
+# in "tar_sha256", and gains both SBOMs and the status "verified"; SHA256SUMS
+# lists every archive, SBOM and manifest.
 #
 # Usage: package.sh <verified> <targets json> <output>
 #   verified: publish.ps1 output (candidate archives, manifest-<target>.json
@@ -51,7 +53,7 @@ for target in $(echo "$targets" | jq -r '.[]'); do
     echo "$target: expected $root.tar.gz, got $distrib_name" >&2
     exit 1
   fi
-  archive_name="cef-$upstream-$target.tar.gz"
+  archive_name="cef-$upstream-$target.tar.xz"
 
   # The distribution's essential files (regular files; the macOS framework can
   # reach them through its Versions symlinks), and a library built for the target.
@@ -83,12 +85,23 @@ for target in $(echo "$targets" | jq -r '.[]'); do
   file -b "$work/${binaries[0]}" | tee /dev/stderr | grep -iE "$expected" >/dev/null
   rm -rf -- "${work:?}/$root"
 
-  cp -- "$archive" "$output/$archive_name"
-  sha256=$(sha256sum "$output/$archive_name" | cut -d' ' -f1)
-  if [ "$sha256" != "$(jq -er .sha256 "$manifest")" ]; then
-    echo "$target: $archive_name does not match its manifest" >&2
+  distrib_sha256=$(sha256sum "$archive" | cut -d' ' -f1)
+  if [ "$distrib_sha256" != "$(jq -er .sha256 "$manifest")" ]; then
+    echo "$target: $distrib_name does not match its manifest" >&2
     exit 1
   fi
+  # Recompress CEF's tar unchanged; xz's multithreaded mode splits the stream
+  # into blocks of a size set by the preset, so the output does not depend on
+  # the number of processors.
+  gzip -dc -- "$archive" > "$work/cef.tar"
+  tar_sha256=$(sha256sum "$work/cef.tar" | cut -d' ' -f1)
+  xz -T0 -6 -c -- "$work/cef.tar" > "$output/$archive_name"
+  rm -f -- "$work/cef.tar"
+  if [ "$(xz -dc -- "$output/$archive_name" | sha256sum | cut -d' ' -f1)" != "$tar_sha256" ]; then
+    echo "$target: $archive_name does not hold the tar of $distrib_name" >&2
+    exit 1
+  fi
+  sha256=$(sha256sum "$output/$archive_name" | cut -d' ' -f1)
   # The SBOM describes the archive, so it records its file name and checksum.
   sbom="cef-$upstream-$target.spdx.json"
   python3 "$scripts/sbom.py" finish --input "$verified/sbom-$target.spdx.json" \
@@ -98,9 +111,11 @@ for target in $(echo "$targets" | jq -r '.[]'); do
   python3 "$scripts/sbom.py" cyclonedx --input "$output/$sbom" --output "$output/$cyclonedx"
   cyclonedx_sha256=$(sha256sum "$output/$cyclonedx" | cut -d' ' -f1)
   # The SBOM before finishing is not published, so it is kept only as a checksum.
-  jq --arg archive "$archive_name" --arg sbom "$sbom" --arg sbom_sha256 "$sbom_sha256" \
+  jq --arg archive "$archive_name" --arg sha256 "$sha256" --arg tar_sha256 "$tar_sha256" \
+    --arg sbom "$sbom" --arg sbom_sha256 "$sbom_sha256" \
     --arg cyclonedx "$cyclonedx" --arg cyclonedx_sha256 "$cyclonedx_sha256" \
-    '. + {status: "verified", archive: $archive, distrib_archive: .archive,
+    '. + {status: "verified", archive: $archive, sha256: $sha256, distrib_archive: .archive,
+      distrib_sha256: .sha256, tar_sha256: $tar_sha256,
       candidate_sbom_sha256: .sbom_sha256, sbom: $sbom, sbom_sha256: $sbom_sha256,
       sbom_cyclonedx: $cyclonedx, sbom_cyclonedx_sha256: $cyclonedx_sha256}' \
     "$manifest" > "$output/manifest-$target.json"

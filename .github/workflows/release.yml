@@ -137,7 +137,7 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            release/*.tar.gz
+            release/*.tar.xz
             release/*.spdx.json
             release/*.cdx.json
             release/manifest-*.json
@@ -169,7 +169,7 @@ jobs:
           {
             echo "CEF \`$version\` with this repository's patches, built by run(s) $links; published from \`$GITHUB_SHA\`."
             echo
-            echo "Targets: $(echo "$TARGETS" | jq -r 'join(", ")'). Each \`cef-$upstream-<target>.tar.gz\` is CEF's standard minimal binary distribution, exactly as CEF's \`make_distrib.py\` produced it from the patched sources as \`cef_binary_${version}_<platform>_minimal.tar.gz\`, whose name its top-level directory keeps. Each \`manifest-<target>.json\` records the repository commit, pins, patch blobs, the archive's SHA-256 and CEF's name for it (\`distrib_archive\`). Each \`cef-$upstream-<target>.spdx.json\` is the archive's SPDX 2.3 SBOM, validated with spdx-tools: CEF, Chromium and every third-party package the CEF library's GN target depends on, with versions, licenses, CPEs where Chromium's metadata records one with a version, and package URLs; \`cef-$upstream-<target>.cdx.json\` is the same SBOM in CycloneDX 1.6, validated against its schema. \`SHA256SUMS\` lists every archive, SBOM and manifest, and each has a GitHub build provenance attestation: \`gh attestation verify <file> -R $GITHUB_REPOSITORY\`."
+            echo "Targets: $(echo "$TARGETS" | jq -r 'join(", ")'). Each \`cef-$upstream-<target>.tar.xz\` is CEF's standard minimal binary distribution: the tar CEF's \`make_distrib.py\` produced from the patched sources as \`cef_binary_${version}_<platform>_minimal.tar.gz\`, byte for byte, compressed with xz instead of gzip; its top-level directory keeps CEF's name. Each \`manifest-<target>.json\` records the repository commit, pins, patch blobs, the archive's SHA-256, CEF's archive and its SHA-256 (\`distrib_archive\`, \`distrib_sha256\`) and the SHA-256 of the tar both hold (\`tar_sha256\`). Each \`cef-$upstream-<target>.spdx.json\` is the archive's SPDX 2.3 SBOM, validated with spdx-tools: CEF, Chromium and every third-party package the CEF library's GN target depends on, with versions, licenses, CPEs where Chromium's metadata records one with a version, and package URLs; \`cef-$upstream-<target>.cdx.json\` is the same SBOM in CycloneDX 1.6, validated against its schema. \`SHA256SUMS\` lists every archive, SBOM and manifest, and each has a GitHub build provenance attestation: \`gh attestation verify <file> -R $GITHUB_REPOSITORY\`."
             echo
             echo "CI verified the patch blobs, the pinned upstream checkouts, the 14 patched exports in libcef, and each archive's library architecture and essential files. Native CI loaded each library and checked the disabled-clipboard getters without initializing CEF."
             if ! echo "$TARGETS" | jq -e 'any(.[]; startswith("macos-"))' >/dev/null; then

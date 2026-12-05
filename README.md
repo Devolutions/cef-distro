@@ -162,15 +162,17 @@ incremental). The release runs only when every target succeeds.
    library loads on a native runner. It checks every candidate's checksum and
    that its manifest carries this checkout's pins and patch blobs and matches
    the archive actually smoke-tested. `scripts/package.sh` checks each
-   archive's name, essential files and library architecture and publishes it
-   unchanged as `cef-<upstream version>-<target>.tar.gz`. It then publishes a release tagged `v<upstream version>`, such
+   archive's name, essential files and library architecture and publishes
+   its tar unchanged, compressed with xz, as
+   `cef-<upstream version>-<target>.tar.xz`. It then publishes a release tagged `v<upstream version>`, such
    as `v156.0.31`; a later release of the same upstream version, after a patch
    change, is tagged `v156.0.31-2`, `-3` and so on. `v156.0.31` carries
    packages exported for cef-rs (`cef-<version>-<target>.tar.gz`, with a
    `package` entry in their manifests); later releases carry the CEF
    distributions themselves, as did the older `cef-<version>-patched.<n>`
-   releases, under CEF's name as `.tar.bz2` up to `v156.0.32` and as
-   `cef-<upstream version>-<target>.tar.gz` since. A release missing any of the six
+   releases, under CEF's name as `.tar.bz2` up to `v156.0.32`, as
+   `cef-<upstream version>-<target>.tar.gz` in `v156.0.33` and `v158.0.6`, and
+   as `cef-<upstream version>-<target>.tar.xz` since. A release missing any of the six
    targets is marked as a prerelease.
    Dispatch **Publish release** directly
    with a JSON list of run IDs to assemble targets built by different runs
@@ -178,7 +180,7 @@ incremental). The release runs only when every target succeeds.
    platforms or architectures to release fewer targets (as a prerelease).
 
 Linux arm64 is cross-compiled with CEF's sysroot, Windows installs Windows SDK
-10.0.28000 (required by Chromium 156) and macOS builds both architectures on
+10.0.28000 (required by Chromium 158) and macOS builds both architectures on
 Apple Silicon with Xcode 26. The build is an official configuration without
 ThinLTO, PGO, CFI or symbols (`scripts/build-env.ps1`); no codec or branding
 flags are set.
@@ -199,16 +201,20 @@ The directory must not already exist; it is never cleaned or reused.
 
 Each release contains, per target:
 
-- `cef-<upstream version>-<target>.tar.gz`: CEF's standard minimal binary
-  distribution, exactly as CEF's `make_distrib.py` produced it from the patched
-  sources as `cef_binary_<cef version>_<platform>_minimal.tar.gz`; its
-  top-level directory keeps that name, as does a stock CEF distribution, so
+- `cef-<upstream version>-<target>.tar.xz`: CEF's standard minimal binary
+  distribution, the tar CEF's `make_distrib.py` produced from the patched
+  sources as `cef_binary_<cef version>_<platform>_minimal.tar.gz`, byte for
+  byte, compressed with xz instead of gzip (`make_distrib.py` itself writes
+  only gzip or bzip2 tars, and xz is about 30% smaller); its top-level
+  directory keeps CEF's name, as does a stock CEF distribution, so
   identify a patched one by its release and checksum, never by that name,
   CEF's API hash or its version. cef-rs's `export-cef-dir` reads only a
   `.tar.bz2` under CEF's name, so recompress the archive under that name first.
 - `manifest-<target>.json`: the upstream pins, repository commit, patch
   identities, the archive's SHA-256 and its SBOMs, with the status `verified`.
-  `archive` is the published file and `distrib_archive` CEF's name for it.
+  `archive` and `sha256` are the published file, `distrib_archive` and
+  `distrib_sha256` the archive CEF produced, and `tar_sha256` the tar both
+  hold.
 - `cef-<upstream version>-<target>.spdx.json`: the archive's SBOM in SPDX 2.3.
 - `cef-<upstream version>-<target>.cdx.json`: the same SBOM in CycloneDX 1.6.
 
@@ -216,7 +222,7 @@ Each release contains, per target:
 a GitHub build provenance attestation:
 
 ```sh
-gh attestation verify cef-156.0.33-linux-x64.tar.gz -R Devolutions/cef-distro
+gh attestation verify cef-158.0.6-linux-x64.tar.xz -R Devolutions/cef-distro
 ```
 
 Use the archive as any CEF binary distribution. CI checks the packaging with
