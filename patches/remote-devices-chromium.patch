@@ -1543,3 +1543,45 @@ index 5b6d56387d..4dd5592ae3 100644
    bool pending_update_notification_tasks_ = false;
    std::string current_platform_timezone_;
    scoped_refptr<base::SequencedTaskRunner> main_task_runner_;
+diff --git a/components/permissions/permission_request_manager.cc b/components/permissions/permission_request_manager.cc
+index ddbb3fc..256c0cc 100644
+--- a/components/permissions/permission_request_manager.cc
++++ b/components/permissions/permission_request_manager.cc
+@@ -229,7 +229,11 @@ void PermissionRequestManager::AddRequest(
+     return;
+   }
+ 
+-  if (display::Screen::Get()->IsHeadless()) {
++  // An embedder that answers prompts itself, such as CEF rendering windowless
++  // on the headless Ozone platform, still decides with a headless screen.
++  if (display::Screen::Get()->IsHeadless() &&
++      !base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kRemotePermissionPrompts)) {
+     request->PermissionDenied();
+     return;
+   }
+diff --git a/components/permissions/switches.cc b/components/permissions/switches.cc
+index 3cc801e..17f52fd 100644
+--- a/components/permissions/switches.cc
++++ b/components/permissions/switches.cc
+@@ -11,5 +11,8 @@ namespace switches {
+ // prompts.
+ const char kDenyPermissionPrompts[] = "deny-permission-prompts";
+ 
++// Shows permission prompts to the embedder even when the screen is headless.
++const char kRemotePermissionPrompts[] = "remote-permission-prompts";
++
+ }  // namespace switches
+ }  // namespace permissions
+diff --git a/components/permissions/switches.h b/components/permissions/switches.h
+index 44cf0d2..38a0aef 100644
+--- a/components/permissions/switches.h
++++ b/components/permissions/switches.h
+@@ -9,6 +9,7 @@ namespace permissions {
+ namespace switches {
+ 
+ extern const char kDenyPermissionPrompts[];
++extern const char kRemotePermissionPrompts[];
+ 
+ }  // namespace switches
+ }  // namespace permissions

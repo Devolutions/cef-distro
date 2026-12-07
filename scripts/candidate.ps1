@@ -3,7 +3,7 @@ $CefPins = Get-Content -Raw -Encoding utf8 (Join-Path $CefRoot 'pins.json') | Co
 $CefPatchBlobs = [ordered]@{
     'isolated-clipboard.patch' = '5d9af697b96cb609504896d1d92b3fb090ad26a2'
     'remote-devices-cef.patch' = 'cfe65d65f75fcd7bd1e9160c9087520878b578d0'
-    'remote-devices-chromium.patch' = '81abad66a88a812b13e04771c42242190c078b25'
+    'remote-devices-chromium.patch' = 'b1e753e67b0d7afafb1ca72bcc0c939f870b6084'
     'in-process-audio-shutdown.patch' = 'ac5215315c4e8439d88474989f245f2750c43116'
     'disable-chromium-shutdown-signals.patch' = 'bd49755a5de794d2b7b16e865b00b2332611f770'
 }

@@ -43,7 +43,9 @@ patches apply to in `rebase-request.json`.
 ## Reviewing patch changes
 
 The patches add IronRDP's isolated clipboard, remote camera, microphone, media
-and WebAuthn hooks, and in-process audio and shutdown fixes to CEF and
-Chromium. A rebased patch must keep every behavior of the previous version:
-the same exported `cef_isolated_clipboard_*` and `cef_remote_*` functions, the
-same hooks at the equivalent upstream call sites, and no new behavior.
+and WebAuthn hooks, the `remote-permission-prompts` switch that lets the
+embedder answer permission prompts on a headless screen, and in-process audio
+and shutdown fixes to CEF and Chromium. A rebased patch must keep every
+behavior of the previous version: the same exported `cef_isolated_clipboard_*`
+and `cef_remote_*` functions, the same hooks at the equivalent upstream call
+sites, and no new behavior.
