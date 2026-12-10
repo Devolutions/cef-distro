@@ -21,8 +21,13 @@ $processorCount = [Environment]::ProcessorCount
 $jobs = Get-CefNinjaJobs $memoryBytes $processorCount
 Write-Host ('Ninja jobs: {0} ({1} CPUs, {2:N1} GiB memory; {3})' -f
     $jobs, $processorCount, ($memoryBytes / 1GB), "$(Get-CefMemoryReport); $(Get-CefDiskReport $Directory)")
+# CEF's generated API versions header has no build edge to every source that
+# includes it, such as libcef_static_unittested's: with most steps answered
+# from the Siso cache, arm64 builds reached those sources before the header
+# existed. A first pass builds it, and the second everything else.
+$passes = @(, @('cef:make_api_versions_header')) + @(, $targets)
+$name = if ($env:CEF_SISO_REAPI_ADDRESS) { 'Siso' } else { 'Ninja' }
 $tool = $ninja
-$arguments = @('-C', "out/Release_GN_$arch", '-j', "$jobs") + $targets
 if ($env:CEF_SISO_REAPI_ADDRESS) {
     # Siso against a cache-only REAPI backend: every step Chromium's Siso config
     # marks remote is looked up by its full action digest (command line plus
@@ -33,27 +38,31 @@ if ($env:CEF_SISO_REAPI_ADDRESS) {
     $env:SISO_LIMITS = 'startlocal=0'
     $sisoName = if ($IsWindows) { 'siso.exe' } else { 'siso' }
     $tool = Join-Path $src 'third_party' 'siso' 'cipd' $sisoName
-    $arguments = @('ninja', '-C', "out/Release_GN_$arch", '-local_jobs', "$jobs",
-        "-reapi_address=$env:CEF_SISO_REAPI_ADDRESS", '-reapi_insecure', '-reapi_instance=', '-project=',
-        '-re_exec_enable=false', '-re_cache_enable_write') + $targets
 }
-Write-Host "+ $tool $($arguments -join ' ')"
-$start = [Diagnostics.ProcessStartInfo]::new()
-$start.FileName = $tool
-$start.WorkingDirectory = $src
-$start.UseShellExecute = $false
-foreach ($argument in $arguments) { [void]$start.ArgumentList.Add($argument) }
-$process = [Diagnostics.Process]::Start($start)
-try {
-    # Wait in slices so memory pressure is visible in the log while ninja runs.
-    while (-not $process.WaitForExit(600000)) {
-        Write-Host "[$([DateTimeOffset]::UtcNow.ToString('u'))] $(Get-CefMemoryReport); $(Get-CefDiskReport $Directory)"
+foreach ($passTargets in $passes) {
+    $arguments = @('-C', "out/Release_GN_$arch", '-j', "$jobs") + $passTargets
+    if ($env:CEF_SISO_REAPI_ADDRESS) {
+        $arguments = @('ninja', '-C', "out/Release_GN_$arch", '-local_jobs', "$jobs",
+            "-reapi_address=$env:CEF_SISO_REAPI_ADDRESS", '-reapi_insecure', '-reapi_instance=', '-project=',
+            '-re_exec_enable=false', '-re_cache_enable_write') + $passTargets
     }
-    if ($process.ExitCode -ne 0) {
-        $name = if ($env:CEF_SISO_REAPI_ADDRESS) { 'Siso' } else { 'Ninja' }
-        throw "$name failed with exit code $($process.ExitCode)"
+    Write-Host "+ $tool $($arguments -join ' ')"
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $tool
+    $start.WorkingDirectory = $src
+    $start.UseShellExecute = $false
+    foreach ($argument in $arguments) { [void]$start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        # Wait in slices so memory pressure is visible in the log while ninja runs.
+        while (-not $process.WaitForExit(600000)) {
+            Write-Host "[$([DateTimeOffset]::UtcNow.ToString('u'))] $(Get-CefMemoryReport); $(Get-CefDiskReport $Directory)"
+        }
+        if ($process.ExitCode -ne 0) {
+            throw "$name failed with exit code $($process.ExitCode)"
+        }
+    } finally {
+        $process.Dispose()
     }
-    Write-Host 'Build complete.'
-} finally {
-    $process.Dispose()
 }
+Write-Host 'Build complete.'

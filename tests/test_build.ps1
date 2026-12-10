@@ -50,17 +50,28 @@ $platform = if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { '
 $targets = if ($IsWindows) { 'cefclient bootstrap bootstrapc' } elseif ($IsMacOS) { 'cefclient' } else { 'cefsimple chrome_sandbox' }
 try {
     $env:TARGET = 'inherited-target'
+    # The header rule leaves a marker that the main targets' rule requires, with
+    # no edge between them, so the build passes only if the header pass runs
+    # first. Neither rule may see an inherited TARGET.
     @"
+rule header
+  command = pwsh -NoProfile -Command "if (Test-Path Env:TARGET) { exit 19 }; New-Item -ItemType File header-built | Out-Null"
 rule check_environment
-  command = pwsh -NoProfile -Command "if (Test-Path Env:TARGET) { exit 19 }"
+  command = pwsh -NoProfile -Command "if (Test-Path Env:TARGET) { exit 19 }; if (-not (Test-Path header-built)) { exit 23 }"
+build header_pass: header
 build checked: check_environment
+build cef`$:make_api_versions_header: phony header_pass
 build $targets`: phony checked
 "@ | Set-Content -Encoding ascii -LiteralPath (Join-Path $outputDirectory 'build.ninja')
     & $buildScript -Directory $temp -Target "$platform-x64"
+    if (-not (Test-Path -LiteralPath (Join-Path $outputDirectory 'header-built'))) {
+        throw 'The API versions header pass did not run'
+    }
     @"
 rule fail
   command = pwsh -NoProfile -Command "exit 17"
 build failed: fail
+build cef`$:make_api_versions_header: phony failed
 build $targets`: phony failed
 "@ | Set-Content -Encoding ascii -LiteralPath (Join-Path $outputDirectory 'build.ninja')
     try {
@@ -69,7 +80,7 @@ build $targets`: phony failed
     } catch {
         if ($_.Exception.Message -notlike '*Ninja failed with exit code*') { throw }
     }
-    Write-Host 'PowerShell ninja completion and failure checks passed.'
+    Write-Host 'PowerShell ninja header pass, completion and failure checks passed.'
 } finally {
     $env:TARGET = $previousTarget
     Remove-Item -LiteralPath $temp -Recurse -Force
