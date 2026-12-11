@@ -34,7 +34,8 @@ their Git blob identities; update those deliberately when changing patches.
 | 2 | CEF | `remote-devices-cef.patch` |
 | 3 | Chromium | `remote-devices-chromium.patch` |
 | 4 | Chromium | `in-process-audio-shutdown.patch` |
-| 5 | Chromium, POSIX only | `disable-chromium-shutdown-signals.patch` |
+| 5 | Chromium | `missing-build-deps.patch` |
+| 6 | Chromium, POSIX only | `disable-chromium-shutdown-signals.patch` |
 
 `pwsh scripts/check-patches.ps1` (run by the `Check` workflow) fetches
 only the touched pinned upstream files and applies all patches in order.

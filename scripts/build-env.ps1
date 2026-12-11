@@ -70,7 +70,7 @@ function Install-CefSisoConfig([string]$Src, [string]$Platform) {
 function Install-DistroPatches([string]$Src, [string]$Cef) {
     $trees = @(
         @{ Path = $Cef; Patches = @('isolated-clipboard.patch', 'remote-devices-cef.patch') }
-        @{ Path = $Src; Patches = @('remote-devices-chromium.patch', 'in-process-audio-shutdown.patch') }
+        @{ Path = $Src; Patches = @('remote-devices-chromium.patch', 'in-process-audio-shutdown.patch', 'missing-build-deps.patch') }
     )
     if (-not $IsWindows) { $trees[1].Patches += 'disable-chromium-shutdown-signals.patch' }
     foreach ($tree in $trees) {

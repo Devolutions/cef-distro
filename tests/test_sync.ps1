@@ -64,7 +64,7 @@ try {
     & $sync -Directory $build -Target "$platform-arm64"
     $expected = @('clone', 'checkout', 'bootstrap', 'automate',
         'isolated-clipboard.patch', 'remote-devices-cef.patch',
-        'remote-devices-chromium.patch', 'in-process-audio-shutdown.patch')
+        'remote-devices-chromium.patch', 'in-process-audio-shutdown.patch', 'missing-build-deps.patch')
     if ($platform -ne 'windows') { $expected += 'disable-chromium-shutdown-signals.patch' }
     $expected += 'hook'
     if (($global:CefSyncEvents -join ',') -cne ($expected -join ',') -or

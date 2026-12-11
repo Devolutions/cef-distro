@@ -96,7 +96,7 @@ try {
         'patcher runhooks', 'runhooks'
         'hook'
         'isolated-clipboard.patch', 'remote-devices-cef.patch'
-        'remote-devices-chromium.patch', 'in-process-audio-shutdown.patch'
+        'remote-devices-chromium.patch', 'in-process-audio-shutdown.patch', 'missing-build-deps.patch'
     )
     if ($platform -ne 'windows') { $expected += 'disable-chromium-shutdown-signals.patch' }
     $expected += 'checkouts restore', 'hook'

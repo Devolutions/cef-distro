@@ -5,6 +5,7 @@ $CefPatchBlobs = [ordered]@{
     'remote-devices-cef.patch' = '183fd42e8c48fa5a97b6517b28f1a7c995754800'
     'remote-devices-chromium.patch' = '29ca4069aaaa8cb89e49647c74c8fbeb45ac514f'
     'in-process-audio-shutdown.patch' = 'ac5215315c4e8439d88474989f245f2750c43116'
+    'missing-build-deps.patch' = 'bc08322e37cf56e06d4d9ac4d5a2aff5306f6c18'
     'disable-chromium-shutdown-signals.patch' = 'bd49755a5de794d2b7b16e865b00b2332611f770'
 }
 
@@ -57,7 +58,8 @@ $CefPatchTrees = @(
     },
     @{
         Name = 'chromium'; Repository = 'chromium/chromium'; RevisionPin = 'chromium_commit'
-        Patches = @('remote-devices-chromium.patch', 'in-process-audio-shutdown.patch', 'disable-chromium-shutdown-signals.patch')
+        Patches = @('remote-devices-chromium.patch', 'in-process-audio-shutdown.patch', 'missing-build-deps.patch',
+            'disable-chromium-shutdown-signals.patch')
     }
 )
 
