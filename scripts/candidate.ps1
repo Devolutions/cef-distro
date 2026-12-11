@@ -2,8 +2,8 @@ $CefRoot = Split-Path $PSScriptRoot -Parent
 $CefPins = Get-Content -Raw -Encoding utf8 (Join-Path $CefRoot 'pins.json') | ConvertFrom-Json -AsHashtable
 $CefPatchBlobs = [ordered]@{
     'isolated-clipboard.patch' = '5d9af697b96cb609504896d1d92b3fb090ad26a2'
-    'remote-devices-cef.patch' = 'cfe65d65f75fcd7bd1e9160c9087520878b578d0'
-    'remote-devices-chromium.patch' = '60452a77d084bf5554691223fbf1ea86b0c091d3'
+    'remote-devices-cef.patch' = '183fd42e8c48fa5a97b6517b28f1a7c995754800'
+    'remote-devices-chromium.patch' = '29ca4069aaaa8cb89e49647c74c8fbeb45ac514f'
     'in-process-audio-shutdown.patch' = 'ac5215315c4e8439d88474989f245f2750c43116'
     'disable-chromium-shutdown-signals.patch' = 'bd49755a5de794d2b7b16e865b00b2332611f770'
 }

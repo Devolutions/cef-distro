@@ -17,7 +17,9 @@ $exports = @(
     'cef_remote_camera_push_frame', 'cef_remote_microphone_active',
     'cef_remote_microphone_push', 'cef_remote_microphone_reset',
     'cef_remote_webauthn_enabled', 'cef_remote_webauthn_set_handler',
-    'cef_remote_webauthn_respond', 'cef_remote_webauthn_set_platform_available'
+    'cef_remote_webauthn_respond', 'cef_remote_webauthn_set_platform_available',
+    'cef_remote_webauthn_set_autofill_handler', 'cef_remote_webauthn_respond_credentials',
+    'cef_remote_webauthn_select_credential'
 )
 
 function Get-PeExports([string]$Path) {
