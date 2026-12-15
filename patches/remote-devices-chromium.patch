@@ -1,3 +1,53 @@
+diff --git a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
+index ca3299c7eb..01531b25aa 100644
+--- a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
++++ b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
+@@ -14,6 +14,7 @@
+ 
+ #include "base/auto_reset.h"
+ #include "base/base_paths.h"
++#include "base/command_line.h"
+ #include "base/containers/to_vector.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+@@ -58,6 +59,7 @@
+ #include "components/permissions/permission_decision_auto_blocker.h"
+ #include "components/permissions/permission_uma_util.h"
+ #include "components/permissions/permission_util.h"
++#include "components/permissions/switches.h"
+ #include "components/safe_browsing/buildflags.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_task_traits.h"
+@@ -2662,6 +2664,15 @@ void ChromeFileSystemAccessPermissionContext::CheckPathAgainstBlocklist(
+     return;
+   }
+ 
++  // An embedder that answers prompts itself also answers file choosers, so a
++  // page only holds files the embedder chose for it, such as copies it staged
++  // in its own profile. Chrome could not show the blocked path dialog there.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          permissions::switches::kRemotePermissionPrompts)) {
++    std::move(callback).Run(/*should_block=*/false);
++    return;
++  }
++
+ #if BUILDFLAG(IS_ANDROID)
+   // The only check for content-URIs is that they are not from an internal
+   // FileProvider.
+@@ -2846,6 +2857,13 @@ void ChromeFileSystemAccessPermissionContext::DidCheckPathAgainstBlocklist(
+     if (danger_level == safe_browsing::DownloadFileType::DANGEROUS ||
+         danger_level ==
+             safe_browsing::DownloadFileType::ALLOW_ON_USER_GESTURE) {
++      // The dangerous file dialog cannot show for an embedder that answers
++      // prompts itself, so such a save is refused rather than left waiting.
++      if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++              permissions::switches::kRemotePermissionPrompts)) {
++        std::move(callback).Run(SensitiveEntryResult::kAbort);
++        return;
++      }
+       auto result_callback =
+           base::BindPostTaskToCurrentDefault(std::move(callback));
+       content::GetUIThreadTaskRunner({})->PostTask(
 diff --git a/components/permissions/permission_request_manager.cc b/components/permissions/permission_request_manager.cc
 index ddbb3fcf56..256c0cca5c 100644
 --- a/components/permissions/permission_request_manager.cc
@@ -19,11 +69,13 @@ diff --git a/components/permissions/switches.cc b/components/permissions/switche
 index 3cc801e827..17f52fd32d 100644
 --- a/components/permissions/switches.cc
 +++ b/components/permissions/switches.cc
-@@ -11,5 +11,8 @@ namespace switches {
+@@ -11,5 +11,10 @@ namespace switches {
  // prompts.
  const char kDenyPermissionPrompts[] = "deny-permission-prompts";
  
-+// Shows permission prompts to the embedder even when the screen is headless.
++// Shows permission prompts to the embedder even when the screen is headless,
++// and lets the embedder's file choosers stand in for Chrome's file and folder
++// confirmation dialogs.
 +const char kRemotePermissionPrompts[] = "remote-permission-prompts";
 +
  }  // namespace switches
