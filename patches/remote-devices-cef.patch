@@ -89,6 +89,22 @@ index 83bbddd597..ace5bfe063 100644
    // This will eventually call into CefFileDialogManager.
    FileSelectHelper::RunFileChooser(render_frame_host, std::move(listener),
                                     params);
+diff --git a/libcef/browser/file_dialog_manager.cc b/libcef/browser/file_dialog_manager.cc
+index 3e5feefeb2..c77f99f6d9 100644
+--- a/libcef/browser/file_dialog_manager.cc
++++ b/libcef/browser/file_dialog_manager.cc
+@@ -126,6 +126,11 @@ FileChooserParams SelectFileToFileChooserParams(
+   std::optional<FileChooserParams::Mode> mode;
+   switch (type) {
+     case ui::SelectFileDialog::Type::SELECT_UPLOAD_FOLDER:
++    // A page's showDirectoryPicker() asks for a folder too, and the client's
++    // handler has only the one folder mode; without it the handler would be
++    // asked for a single file.
++    case ui::SelectFileDialog::Type::SELECT_FOLDER:
++    case ui::SelectFileDialog::Type::SELECT_EXISTING_FOLDER:
+       mode = FileChooserParams::Mode::kUploadFolder;
+       break;
+     case ui::SelectFileDialog::Type::SELECT_SAVEAS_FILE:
 diff --git a/libcef/browser/remote_devices.cc b/libcef/browser/remote_devices.cc
 new file mode 100644
 index 0000000000..b09defbb3f

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
-index ca3299c7eb..01531b25aa 100644
+index ca3299c7eb..3f0788bc5d 100644
 --- a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
 +++ b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
 @@ -14,6 +14,7 @@
@@ -18,7 +18,38 @@ index ca3299c7eb..01531b25aa 100644
  #include "components/safe_browsing/buildflags.h"
  #include "content/public/browser/browser_context.h"
  #include "content/public/browser/browser_task_traits.h"
-@@ -2662,6 +2664,15 @@ void ChromeFileSystemAccessPermissionContext::CheckPathAgainstBlocklist(
+@@ -1338,6 +1340,17 @@ class ChromeFileSystemAccessPermissionContext::PermissionGrantImpl
+       return;
+     }
+ 
++    // An embedder that answers prompts itself cannot show this prompt, so the
++    // request is refused rather than left waiting. Its chooser already grants
++    // reading what it picked; writing to a file or folder a page opened, whose
++    // copy the embedder staged, is not granted.
++    if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++            permissions::switches::kRemotePermissionPrompts)) {
++      RunCallbackAndRecordPermissionRequestOutcome(
++          std::move(callback), PermissionRequestOutcome::kRequestAborted);
++      return;
++    }
++
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && BUILDFLAG(ENABLE_GUEST_VIEW)
+     // A permission request from a webview is normally delegated to its embedder
+     // without showing a prompt. However, filesystem permissions are known to be
+@@ -2177,7 +2190,11 @@ ChromeFileSystemAccessPermissionContext::GetReadPermissionGrant(
+         case AccessTrigger::kOpen:
+         case AccessTrigger::kSave:
+           // Open and Save dialog only grant read access for individual files.
+-          if (handle_type == HandleType::kDirectory) {
++          // An embedder that answers prompts itself picked the folder in its
++          // own chooser, which stands in for the prompt, as a drop does.
++          if (handle_type == HandleType::kDirectory &&
++              !base::CommandLine::ForCurrentProcess()->HasSwitch(
++                  permissions::switches::kRemotePermissionPrompts)) {
+             break;
+           }
+           [[fallthrough]];
+@@ -2662,6 +2679,15 @@ void ChromeFileSystemAccessPermissionContext::CheckPathAgainstBlocklist(
      return;
    }
  
@@ -34,7 +65,7 @@ index ca3299c7eb..01531b25aa 100644
  #if BUILDFLAG(IS_ANDROID)
    // The only check for content-URIs is that they are not from an internal
    // FileProvider.
-@@ -2846,6 +2857,13 @@ void ChromeFileSystemAccessPermissionContext::DidCheckPathAgainstBlocklist(
+@@ -2846,6 +2872,13 @@ void ChromeFileSystemAccessPermissionContext::DidCheckPathAgainstBlocklist(
      if (danger_level == safe_browsing::DownloadFileType::DANGEROUS ||
          danger_level ==
              safe_browsing::DownloadFileType::ALLOW_ON_USER_GESTURE) {
@@ -74,8 +105,8 @@ index 3cc801e827..17f52fd32d 100644
  const char kDenyPermissionPrompts[] = "deny-permission-prompts";
  
 +// Shows permission prompts to the embedder even when the screen is headless,
-+// and lets the embedder's file choosers stand in for Chrome's file and folder
-+// confirmation dialogs.
++// lets the embedder's file choosers stand in for Chrome's file and folder
++// confirmation dialogs, and refuses file access prompts it cannot show.
 +const char kRemotePermissionPrompts[] = "remote-permission-prompts";
 +
  }  // namespace switches
