@@ -189,7 +189,7 @@ jobs:
         if: env.CEF_WIN_TOOLCHAIN_DIR
         continue-on-error: true
         timeout-minutes: 20
-        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        uses: WarpBuilds/cache/restore@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_WIN_TOOLCHAIN_DIR }}
           key: ${{ steps.wintc.outputs.key }}
@@ -200,7 +200,7 @@ jobs:
         if: env.CEF_WIN_TOOLCHAIN_DIR && steps.restore-wintc.outputs.cache-hit != 'true'
         continue-on-error: true
         timeout-minutes: 20
-        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        uses: WarpBuilds/cache/restore@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_WIN_TOOLCHAIN_DIR }}
           key: ${{ steps.wintc.outputs.key }}
@@ -217,7 +217,7 @@ jobs:
         if: steps.package-wintc.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 20
-        uses: WarpBuilds/cache/save@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        uses: WarpBuilds/cache/save@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_WIN_TOOLCHAIN_DIR }}
           key: ${{ steps.wintc.outputs.key }}
@@ -236,12 +236,13 @@ jobs:
       # The cache is scoped to the branch, which also reads master's; other
       # branches cannot replace what master builds restore.
       #
-      # WarpBuild's restore downloads the archive in 4 MiB parts, each given
-      # 30 s and 5 retries, and some downloads stall on their last parts until
-      # it gives up after about 3 minutes and reports a miss. A fresh attempt
-      # usually succeeds, and each costs far less than building without the
-      # cache, so up to four are made. Where no cache exists, each attempt
-      # only looks it up.
+      # WarpBuild's restore resumes a part that stalls, and gives up on the
+      # whole download after WARPBUILD_CACHE_DOWNLOAD_TIMEOUT_MINS, then
+      # reports a miss. Building without the cache takes far longer than a
+      # slow download, so each attempt may take 25 of its 30 minutes to
+      # download, leaving the rest to unpack. A storage error can still turn
+      # an attempt into a miss, and a fresh attempt usually succeeds, so up to
+      # four are made. Where no cache exists, each attempt only looks it up.
       #
       # The newest cache is first only looked up, so that once this build saves
       # its own, the one it replaces is deleted even if no attempt managed to
@@ -251,7 +252,7 @@ jobs:
         if: env.CEF_SISO_CACHE
         continue-on-error: true
         timeout-minutes: 5
-        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        uses: WarpBuilds/cache/restore@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -263,7 +264,9 @@ jobs:
         if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true'
         continue-on-error: true
         timeout-minutes: 30
-        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        env:
+          WARPBUILD_CACHE_DOWNLOAD_TIMEOUT_MINS: 25
+        uses: WarpBuilds/cache/restore@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -274,7 +277,9 @@ jobs:
         if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true' && steps.restore-cache.outputs.cache-matched-key == ''
         continue-on-error: true
         timeout-minutes: 30
-        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        env:
+          WARPBUILD_CACHE_DOWNLOAD_TIMEOUT_MINS: 25
+        uses: WarpBuilds/cache/restore@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -285,7 +290,9 @@ jobs:
         if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true' && steps.restore-cache.outputs.cache-matched-key == '' && steps.restore-cache-retry.outputs.cache-matched-key == ''
         continue-on-error: true
         timeout-minutes: 30
-        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        env:
+          WARPBUILD_CACHE_DOWNLOAD_TIMEOUT_MINS: 25
+        uses: WarpBuilds/cache/restore@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -296,7 +303,9 @@ jobs:
         if: env.CEF_SISO_CACHE && env.INCREMENTAL == 'true' && steps.restore-cache.outputs.cache-matched-key == '' && steps.restore-cache-retry.outputs.cache-matched-key == '' && steps.restore-cache-retry-2.outputs.cache-matched-key == ''
         continue-on-error: true
         timeout-minutes: 30
-        uses: WarpBuilds/cache/restore@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        env:
+          WARPBUILD_CACHE_DOWNLOAD_TIMEOUT_MINS: 25
+        uses: WarpBuilds/cache/restore@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -425,7 +434,7 @@ jobs:
         if: env.CEF_SISO_CACHE && steps.build.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 45
-        uses: WarpBuilds/cache/save@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        uses: WarpBuilds/cache/save@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
           key: siso-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -435,7 +444,7 @@ jobs:
       - name: Delete the Siso cache this build replaces
         if: steps.save-cache.outcome == 'success' && steps.find-cache.outputs.cache-matched-key != ''
         continue-on-error: true
-        uses: WarpBuilds/cache@dad44e2487e9dc889ad6e6bd198e77bb2d828eee # v2.0.0
+        uses: WarpBuilds/cache@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
           path: ${{ env.CEF_SISO_CACHE }}
           key: ${{ steps.find-cache.outputs.cache-matched-key }}
