@@ -42,14 +42,20 @@ only the touched pinned upstream files and applies all patches in order.
 
 ## Building in GitHub Actions
 
-Dispatch **Build patched CEF** (`build.yml`) on `master`. Inputs:
+Dispatch **Build patched CEF** (`build.yml`) on `master`. To try patches
+before they land, dispatch it on another branch with `publish` unticked and
+only the targets you need, for example
+`gh workflow run build.yml --ref my-branch -f linux=false -f macos=false -f arm64=false -f publish=false`;
+each target's candidate is kept as a run artifact for 14 days. Such a build
+starts from master's seeds and Siso caches but replaces neither. Inputs:
 
 - `linux`, `windows`, `macos` and `x64`, `arm64`: the platforms and
   architectures to build, all ticked by default; every ticked platform builds
   for every ticked architecture (untick `macos` to build Linux and Windows
   only, or `x64` to build arm64 only). From the command line, pass for example
   `-f macos=false`.
-- `publish`: create one release when every requested target succeeds.
+- `publish`: create one release when every requested target succeeds; only
+  `master` and `auto/cef-*` branches publish.
 - `runners`: where to build (`scripts/runners.ps1`).
   - `warpbuild` (default): the Devolutions `warpbuild` runner group. Linux
     builds on `warp-ubuntu-latest-x64-<n>x` (Ubuntu 24.04) as RDM uses, and

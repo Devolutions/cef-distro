@@ -31,7 +31,9 @@ on:
         options: [warpbuild, github]
         default: warpbuild
       publish:
-        description: Publish a release when every requested target succeeds
+        description: >-
+          Publish a release when every requested target succeeds (from master
+          or an auto/cef-* branch; untick it to build any other branch)
         type: boolean
         default: true
       incremental:
@@ -53,7 +55,8 @@ concurrency:
 jobs:
   plan:
     # auto/cef-* branches carry patches Fix patches rebased and Copilot approved.
-    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/auto/cef-')
+    # Any other branch only builds candidates, to try patches before they land.
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/auto/cef-') || !inputs.publish
     runs-on: ubuntu-24.04
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
@@ -92,6 +95,10 @@ jobs:
       TARGET: ${{ matrix.target }}
       INCREMENTAL: ${{ inputs.incremental }}
       RUNNERS: ${{ inputs.runners || 'warpbuild' }}
+      # Builds of branches that may publish keep the seeds and Siso caches
+      # current; other branches reuse them but replace neither, so trying a
+      # patch cannot cost the next release build its head start.
+      SHARED: ${{ github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/auto/cef-') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -442,7 +449,7 @@ jobs:
       # Only the newest cache is ever restored; the one this build's replaces
       # now only costs storage.
       - name: Delete the Siso cache this build replaces
-        if: steps.save-cache.outcome == 'success' && steps.find-cache.outputs.cache-matched-key != ''
+        if: steps.save-cache.outcome == 'success' && steps.find-cache.outputs.cache-matched-key != '' && env.SHARED == 'true'
         continue-on-error: true
         uses: WarpBuilds/cache@3f75e977ff4d11f4769f77a845103ac838fc6709 # v2.1.0
         with:
@@ -480,7 +487,7 @@ jobs:
       # costs that build a fresh sync, not this one.
       - name: Save finished tree as the next build's seed
         id: save-seed
-        if: ${{ !env.CEF_SISO_CACHE }}
+        if: ${{ !env.CEF_SISO_CACHE && env.SHARED == 'true' }}
         continue-on-error: true
         shell: bash
         run: |
