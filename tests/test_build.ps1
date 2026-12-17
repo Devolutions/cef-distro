@@ -50,6 +50,35 @@ $platform = if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { '
 $targets = if ($IsWindows) { 'cefclient bootstrap bootstrapc' } elseif ($IsMacOS) { 'cefclient' } else { 'cefsimple chrome_sandbox' }
 try {
     $env:TARGET = 'inherited-target'
+    # The codec check reads what CEF's gclient_hook.py generates: args.gn and
+    # FFmpeg's ninja files. Each missing piece must stop the build before ninja runs.
+    $ffmpegDirectory = Join-Path $outputDirectory 'obj' 'third_party' 'ffmpeg'
+    New-Item -ItemType Directory -Force -Path $ffmpegDirectory | Out-Null
+    $argsGn = Join-Path $outputDirectory 'args.gn'
+    $ffmpegNinja = Join-Path $ffmpegDirectory 'ffmpeg_internal.ninja'
+    $goodArgs = "is_official_build=true`nproprietary_codecs=true`nffmpeg_branding=`"Chrome`"`n"
+    $goodNinja = "build obj/third_party/ffmpeg/ffmpeg_internal/h264dec.o: cc ../../third_party/ffmpeg/libavcodec/h264dec.c`n" +
+        "build obj/third_party/ffmpeg/ffmpeg_internal/aacdec_float.o: cc ../../third_party/ffmpeg/libavcodec/aac/aacdec_float.c`n"
+    "rule unreachable`n  command = pwsh -NoProfile -Command `"exit 29`"`nbuild cef`$:make_api_versions_header: unreachable`n" |
+        Set-Content -Encoding ascii -LiteralPath (Join-Path $outputDirectory 'build.ninja')
+    foreach ($case in @(
+        @{ Args = $null; Ninja = $goodNinja; Message = '*No *args.gn*' }
+        @{ Args = "proprietary_codecs=true`n"; Ninja = $goodNinja; Message = '*lacks ffmpeg_branding*' }
+        @{ Args = "proprietary_codecs=false`nffmpeg_branding=`"Chrome`"`n"; Ninja = $goodNinja; Message = '*lacks proprietary_codecs*' }
+        @{ Args = $goodArgs; Ninja = ($goodNinja -split "`n")[0]; Message = '*do not compile libavcodec/aac/aacdec_float.c*' }
+    )) {
+        Remove-Item -LiteralPath $argsGn -ErrorAction SilentlyContinue
+        if ($case.Args) { Set-Content -NoNewline -Encoding ascii -LiteralPath $argsGn -Value $case.Args }
+        Set-Content -NoNewline -Encoding ascii -LiteralPath $ffmpegNinja -Value $case.Ninja
+        $rejected = $false
+        try { & $buildScript -Directory $temp -Target "$platform-x64" } catch {
+            if ($_.Exception.Message -notlike $case.Message) { throw }
+            $rejected = $true
+        }
+        if (-not $rejected) { throw "The codec check accepted a build expected to fail with $($case.Message)" }
+    }
+    Set-Content -NoNewline -Encoding ascii -LiteralPath $argsGn -Value $goodArgs
+    Set-Content -NoNewline -Encoding ascii -LiteralPath $ffmpegNinja -Value $goodNinja
     # The header rule leaves a marker that the main targets' rule requires, with
     # no edge between them, so the build passes only if the header pass runs
     # first. Neither rule may see an inherited TARGET.
@@ -80,7 +109,7 @@ build $targets`: phony failed
     } catch {
         if ($_.Exception.Message -notlike '*Ninja failed with exit code*') { throw }
     }
-    Write-Host 'PowerShell ninja header pass, completion and failure checks passed.'
+    Write-Host 'PowerShell codec check, ninja header pass, completion and failure checks passed.'
 } finally {
     $env:TARGET = $previousTarget
     Remove-Item -LiteralPath $temp -Recurse -Force

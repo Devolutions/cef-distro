@@ -13,6 +13,9 @@ function Set-CefBuildEnvironment([string]$Directory, [string]$Target) {
     $env:CEF_ARCHIVE_FORMAT = 'tar.gz'
     $env:DEPOT_TOOLS_UPDATE = '0'
     $gn = @('is_official_build=true', 'use_thin_lto=false', 'chrome_pgo_phase=0', 'symbol_level=0')
+    # The proprietary codecs (H.264, AAC, HEVC) that CEF's official builds leave
+    # out; see Assert-CefCodecs.
+    $gn += 'proprietary_codecs=true', 'ffmpeg_branding=Chrome'
     # With a cache-only REAPI backend, Siso reuses earlier results of the steps
     # Chromium marks remote; see scripts/build.ps1. Otherwise ninja builds.
     $gn += if ($env:CEF_SISO_REAPI_ADDRESS) { @('use_siso=true', 'use_remoteexec=true') } else { @('use_siso=false') }
@@ -26,6 +29,29 @@ function Set-CefBuildEnvironment([string]$Directory, [string]$Target) {
         if ($arch -eq 'arm64') { $env:CEF_ENABLE_ARM64 = '1' } else { $env:CEF_ENABLE_AMD64 = '1' }
     }
     $env:GN_DEFINES = $gn -join ' '
+}
+
+# FFmpeg sources that only its "Chrome" branding compiles (its
+# ffmpeg_generated.gni): the H.264 and AAC decoders.
+$CefCodecSources = @('libavcodec/h264dec.c', 'libavcodec/aac/aacdec_float.c')
+
+# Checks, once CEF's gclient_hook.py has generated the build files in $Out, that
+# they enable the proprietary codecs and that FFmpeg's build compiles their
+# decoders, so a build without them fails before it starts.
+function Assert-CefCodecs([string]$Out) {
+    $argsGn = Join-Path $Out 'args.gn'
+    if (-not (Test-Path -LiteralPath $argsGn)) { throw "No $argsGn" }
+    $text = Get-Content -Raw -LiteralPath $argsGn
+    if ($text -notmatch '(?m)^\s*proprietary_codecs\s*=\s*true\s*$') { throw "$argsGn lacks proprietary_codecs = true" }
+    if ($text -notmatch '(?m)^\s*ffmpeg_branding\s*=\s*"Chrome"\s*$') { throw "$argsGn lacks ffmpeg_branding = ""Chrome""" }
+    $ffmpeg = Join-Path $Out 'obj' 'third_party' 'ffmpeg'
+    $files = if (Test-Path -LiteralPath $ffmpeg) { @(Get-ChildItem -LiteralPath $ffmpeg -Recurse -File -Filter '*.ninja') } else { @() }
+    foreach ($source in $CefCodecSources) {
+        if (-not ($files | Select-String -SimpleMatch -List "third_party/ffmpeg/$source")) {
+            throw "The build files of FFmpeg do not compile $source; the proprietary decoders would be missing"
+        }
+        Write-Host "Configured: $source"
+    }
 }
 
 # With CEF_WIN_TOOLCHAIN set to the hash of a toolchain package that

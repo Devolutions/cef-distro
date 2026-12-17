@@ -70,6 +70,7 @@ try {
     if (($global:CefSyncEvents -join ',') -cne ($expected -join ',') -or
         $env:GN_OUT_CONFIGS -cne 'Release_GN_arm64' -or
         $env:GN_DEFINES -notlike '*is_official_build=true*' -or
+        $env:GN_DEFINES -notlike '*proprietary_codecs=true ffmpeg_branding=Chrome*' -or
         $env:GN_DEFINES -notlike '*use_siso=false*' -or $env:GN_DEFINES -like '*use_remoteexec*') {
         throw "Unexpected synchronization sequence: $($global:CefSyncEvents -join ',')"
     }

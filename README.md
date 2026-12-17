@@ -189,8 +189,13 @@ incremental). The release runs only when every target succeeds.
 Linux arm64 is cross-compiled with CEF's sysroot, Windows installs Windows SDK
 10.0.28000 (required by Chromium 158) and macOS builds both architectures on
 Apple Silicon with Xcode 26. The build is an official configuration without
-ThinLTO, PGO, CFI or symbols (`scripts/build-env.ps1`); no codec or branding
-flags are set.
+ThinLTO, PGO, CFI or symbols (`scripts/build-env.ps1`), with the proprietary
+codecs (H.264, AAC, HEVC) that CEF's official builds leave out
+(`proprietary_codecs=true ffmpeg_branding=Chrome`). Before it compiles,
+`scripts/build.ps1` checks that `args.gn` sets both and that FFmpeg's build
+files compile its H.264 and AAC decoders. These codecs are covered by patents
+in many countries: whoever distributes the binaries is responsible for the
+licenses that apply to them.
 
 Locally, on a native trusted machine with at least 16 GiB RAM and 200 GiB free
 disk (see CEF's

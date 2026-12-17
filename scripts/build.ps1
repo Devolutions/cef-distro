@@ -16,6 +16,7 @@ $targets = switch ($platform) {
     'windows' { @('cefclient', 'bootstrap', 'bootstrapc') }
     'macos' { @('cefclient') }
 }
+Assert-CefCodecs (Join-Path $src 'out' "Release_GN_$arch")
 $memoryBytes = [GC]::GetGCMemoryInfo().TotalAvailableMemoryBytes
 $processorCount = [Environment]::ProcessorCount
 $jobs = Get-CefNinjaJobs $memoryBytes $processorCount
